@@ -89,6 +89,18 @@ gboolean wintc_launch_action(
                     NULL
                 );
 
+        // TODO: Replace with the Explorer search sidebar once it is
+        //       implemented (see shell/explorer/src/sidebars/srchside.c)
+        //
+        case WINTC_ACTION_SEARCH:
+            return
+                wintc_launch_command_with_fallbacks(
+                    error,
+                    "catfish",
+                    "xfce4-appfinder",
+                    NULL
+                );
+
         // Default to 'not implemented' error
         //
         default:

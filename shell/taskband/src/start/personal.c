@@ -17,6 +17,7 @@
 #include "progmenu.h"
 #include "shared.h"
 #include "toolbar.h"
+#include "userpicdlg.h"
 #include "util.h"
 
 #define DEFAULT_ITEM_COUNT 2
@@ -87,6 +88,9 @@ static void on_event_box_userpic_clicked(
 static void on_menu_item_launcher_activate(
     GtkMenuItem* self,
     gpointer     user_data
+);
+static void on_userpic_changed(
+    gpointer user_data
 );
 static void on_menu_item_recent_activated(
     GtkRecentChooser* self,
@@ -210,7 +214,7 @@ void create_personal_menu(
         toolbar_start->personal.eventbox_userpic,
         "button-press-event",
         G_CALLBACK(on_event_box_userpic_clicked),
-        NULL
+        toolbar_start
     );
 
     refresh_userpic(toolbar_start);
@@ -1166,27 +1170,22 @@ static void on_button_power_clicked(
 static void on_event_box_userpic_clicked(
     WINTC_UNUSED(GtkWidget* widget),
     GdkEventButton* event,
-    WINTC_UNUSED(gpointer   user_data)
+    gpointer        user_data
 )
 {
-    //
-    // TODO: Implement this when the user pic cpl is done!
-    //
+    WinTCToolbarStart* toolbar_start = (WinTCToolbarStart*) user_data;
+
     if (event->button > 1)
     {
         return;
     }
 
-    GError* error = NULL;
+    // Close the Start menu first, it holds a grab that would otherwise keep
+    // the dialog from receiving input
+    //
+    close_personal_menu(toolbar_start);
 
-    g_set_error(
-        &error,
-        WINTC_GENERAL_ERROR,
-        WINTC_GENERAL_ERROR_NOTIMPL,
-        "Cannot edit user pic yet!"
-    );
-
-    wintc_nice_error_and_clear(&error, NULL);
+    show_userpic_dialog(on_userpic_changed, toolbar_start);
 }
 
 static void on_menu_item_launcher_activate(
@@ -1300,3 +1299,10 @@ static void on_mfu_tracker_updated(
     update_personal_menu_mfu_items(toolbar_start);
 }
 
+
+static void on_userpic_changed(
+    gpointer user_data
+)
+{
+    refresh_userpic((WinTCToolbarStart*) user_data);
+}

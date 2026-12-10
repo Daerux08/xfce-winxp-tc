@@ -30,6 +30,11 @@
         <property name="startup-notify" type="empty"/>
       </property>
       <property name="&lt;Alt&gt;&lt;Super&gt;s" type="empty"/>
+      <property name="&lt;Super&gt;l" type="empty"/>
+      <property name="Super_L" type="empty"/>
+      <property name="Super_R" type="empty"/>
+      <property name="&lt;Super&gt;s" type="empty"/>
+      <property name="&lt;Super&gt;d" type="empty"/>
     </property>
     <property name="custom" type="empty">
       <property name="&lt;Alt&gt;F2" type="string" value="xfce4-appfinder --collapsed">
@@ -60,6 +65,11 @@
       <property name="&lt;Super&gt;r" type="string" value="run">
         <property name="startup-notify" type="bool" value="true"/>
       </property>
+      <property name="&lt;Super&gt;l" type="string" value="wintc-exitwin --user-options"/>
+      <property name="Super_L" type="string" value="wintc-taskband --start"/>
+      <property name="Super_R" type="string" value="wintc-taskband --start"/>
+      <property name="&lt;Super&gt;s" type="string" value="xfce4-appfinder"/>
+      <property name="&lt;Super&gt;d" type="string" value="sh -c &quot;if wmctrl -m | grep -q 'mode: ON'; then wmctrl -k off; else wmctrl -k on; fi&quot;"/>
     </property>
   </property>
   <property name="xfwm4" type="empty">

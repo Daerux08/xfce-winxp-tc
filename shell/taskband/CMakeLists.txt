@@ -88,6 +88,8 @@ add_executable(
     src/start/shared.h
     src/start/toolbar.c
     src/start/toolbar.h
+    src/start/userpicdlg.c
+    src/start/userpicdlg.h
     src/start/util.c
     src/start/util.h
     src/systray/clock.c
