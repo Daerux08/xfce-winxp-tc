@@ -1,0 +1,5 @@
+[ShToolbar]
+Name=Search
+Lib=libwintc-toolbar-search.so
+UseInBrowser=false
+UseInChrome=true

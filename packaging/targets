@@ -32,6 +32,7 @@ shell/explorer
 shell/pkgexec
 shell/run
 shell/shext/adrbar
+shell/shext/srchbar
 shell/shext/zip
 shell/taskband
 shell/winver

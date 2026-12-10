@@ -30,6 +30,9 @@ GtkWidget* wintc_taskband_window_new(
 void wintc_taskband_window_toggle_start_menu(
     WinTCTaskbandWindow* taskband
 );
+void wintc_taskband_window_toggle_search(
+    WinTCTaskbandWindow* taskband
+);
 
 #endif
 

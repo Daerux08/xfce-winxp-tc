@@ -13,4 +13,7 @@ The Start menu can be toggled from outside with `wintc-taskband --start`. The de
 | `Win`+`L` | Log Off Windows dialog |
 | `Win`+`D` | Show desktop |
 | `Win`+`E` | File browser |
-| `Win`+`S` | Search (xfce4-appfinder) |
+| `Win`+`S` | Search apps and settings (Search toolbar) |
+
+## Search
+`wintc-taskband --search` toggles the search popup, which finds apps and settings panels, with the best match first. It is provided by the Search toolbar extension (`shell/shext/srchbar`); the popup opens with `Win`+`S` even when the toolbar is not shown on the taskband. To show the search button, right click the taskband and choose **Toolbars > Search**.

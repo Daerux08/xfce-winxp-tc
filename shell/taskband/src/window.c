@@ -501,6 +501,31 @@ void wintc_taskband_window_toggle_start_menu(
     );
 }
 
+void wintc_taskband_window_toggle_search(
+    WinTCTaskbandWindow* taskband
+)
+{
+    // The Search toolbar extension registers this action on the window when
+    // it is loaded - it works even if the toolbar itself is turned off
+    //
+    if (
+        !g_action_group_has_action(
+            G_ACTION_GROUP(taskband),
+            "toggle-search"
+        )
+    )
+    {
+        g_message("%s", "taskband: search requested, but the Search toolbar is not installed");
+        return;
+    }
+
+    g_action_group_activate_action(
+        G_ACTION_GROUP(taskband),
+        "toggle-search",
+        NULL
+    );
+}
+
 //
 // PRIVATE FUNCTIONS
 //

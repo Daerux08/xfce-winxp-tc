@@ -68,7 +68,7 @@
       <property name="&lt;Super&gt;l" type="string" value="wintc-exitwin --user-options"/>
       <property name="Super_L" type="string" value="wintc-taskband --start"/>
       <property name="Super_R" type="string" value="wintc-taskband --start"/>
-      <property name="&lt;Super&gt;s" type="string" value="xfce4-appfinder"/>
+      <property name="&lt;Super&gt;s" type="string" value="wintc-taskband --search"/>
       <property name="&lt;Super&gt;d" type="string" value="sh -c &quot;if wmctrl -m | grep -q 'mode: ON'; then wmctrl -k off; else wmctrl -k on; fi&quot;"/>
     </property>
   </property>
