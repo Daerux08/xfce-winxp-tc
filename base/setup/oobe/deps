@@ -1,3 +1,4 @@
+rt:canberra-gtk3-module
 bt,rt:glib2
 bt,rt:gstreamer
 rt:gstreamer-alsa

@@ -26,6 +26,7 @@
     <property name="FontName" type="string" value="Tahoma 8"/>
     <property name="MonospaceFontName" type="string" value="Courier New Bold 9"/>
     <property name="IconSizes" type="empty"/>
+    <property name="Modules" type="string" value="canberra-gtk-module"/>
     <property name="KeyThemeName" type="empty"/>
     <property name="MenuImages" type="empty"/>
     <property name="ButtonImages" type="bool" value="true"/>

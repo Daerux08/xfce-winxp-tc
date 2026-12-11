@@ -1,6 +1,7 @@
 canberra-->bt-->libcanberra-dev
 canberra-->rt-->libcanberra
 canberra-gtk3-->bt,rt-->libcanberra-gtk3
+canberra-gtk3-module-->rt-->libcanberra-gtk3
 dbusmenu-gtk3-->bt-->libdbusmenu-gtk3-dev
 dbusmenu-gtk3-->rt-->libdbusmenu-gtk3
 fontconfig-->bt-->fontconfig-dev
