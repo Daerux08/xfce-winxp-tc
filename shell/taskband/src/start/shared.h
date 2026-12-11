@@ -22,6 +22,7 @@ typedef struct _PersonalStartMenuData
     GtkWidget* eventbox_userpic;
     GtkWidget* menubar_places;
     GtkWidget* menubar_programs;
+    GtkWidget* menu_connect_to;
     GtkWidget* menuitem_all_programs;
     GtkWidget* separator_all_programs;
 

@@ -1,4 +1,5 @@
 #include <garcon/garcon.h>
+#include <gio/gdesktopappinfo.h>
 #include <glib.h>
 #include <gtk/gtk.h>
 #include <wintc/comgtk.h>
@@ -7,6 +8,11 @@
 #include "util.h"
 
 #define MFU_WINNERS_FILENAME "mfu-winners"
+
+// Command lines (one per line) that should never appear in the most
+// frequently used list, eg. entries that don't work on this system
+//
+#define MFU_HIDDEN_FILENAME  "mfu-hidden"
 
 //
 // PRIVATE ENUMS
@@ -24,6 +30,7 @@ typedef struct _WinTCStartMfuEntry
 {
     GarconMenuItem* garcon_item;
     gint            score;
+    gboolean        hidden;
 } WinTCStartMfuEntry;
 
 //
@@ -36,6 +43,9 @@ static void wintc_start_mfu_tracker_dispose(
 static void wintc_start_mfu_tracker_bubble_entry(
     WinTCStartMfuTracker* mfu_tracker,
     GList*                li_entry
+);
+static void wintc_start_mfu_tracker_load_hidden(
+    WinTCStartMfuTracker* mfu_tracker
 );
 static void wintc_start_mfu_tracker_load_winners(
     WinTCStartMfuTracker* mfu_tracker
@@ -155,6 +165,10 @@ static void wintc_start_mfu_tracker_init(
 
     g_list_free(elements);
 
+    // Work out which entries must never be shown
+    //
+    wintc_start_mfu_tracker_load_hidden(self);
+
     // Load the previous winners (if applicable)
     //
     wintc_start_mfu_tracker_load_winners(self);
@@ -261,17 +275,14 @@ GList* wintc_start_mfu_tracker_get_mfu_list(
     for (
         iter = mfu_tracker->list_scores, i = 0;
         iter && i < 6;
-        iter = iter->next, i++
+        iter = iter->next
     )
     {
         WinTCStartMfuEntry* entry = (WinTCStartMfuEntry*) iter->data;
 
-        // The list is sorted by score, so once we hit programs that have
-        // never been launched we're done - don't pad the menu with them
-        //
-        if (entry->score <= 0)
+        if (entry->hidden)
         {
-            break;
+            continue;
         }
 
         list_mfu =
@@ -279,6 +290,8 @@ GList* wintc_start_mfu_tracker_get_mfu_list(
                 list_mfu,
                 entry->garcon_item
             );
+
+        i++;
     }
 
     return g_list_reverse(list_mfu);
@@ -352,6 +365,90 @@ static void wintc_start_mfu_tracker_bubble_entry(
     {
         wintc_start_mfu_tracker_save_winners(mfu_tracker);
     }
+}
+
+static void wintc_start_mfu_tracker_load_hidden(
+    WinTCStartMfuTracker* mfu_tracker
+)
+{
+    // User's own list of entries to keep out of the menu
+    //
+    GHashTable* set_hidden = g_hash_table_new_full(
+                                 g_str_hash,
+                                 g_str_equal,
+                                 g_free,
+                                 NULL
+                             );
+    gchar*      hidden_text = NULL;
+
+    if (
+        wintc_profile_get_file_contents(
+            WINTC_COMPONENT_SHELL,
+            MFU_HIDDEN_FILENAME,
+            &hidden_text,
+            NULL,
+            NULL
+        )
+    )
+    {
+        GList* list_hidden = wintc_list_read_from_string(hidden_text);
+
+        for (GList* iter = list_hidden; iter; iter = iter->next)
+        {
+            gchar* cmdline = g_strstrip((gchar*) iter->data);
+
+            if (*cmdline)
+            {
+                g_hash_table_add(set_hidden, g_strdup(cmdline));
+            }
+        }
+
+        g_list_free_full(list_hidden, (GDestroyNotify) g_free);
+        g_free(hidden_text);
+    }
+
+    for (GList* iter = mfu_tracker->list_scores; iter; iter = iter->next)
+    {
+        WinTCStartMfuEntry* entry   = (WinTCStartMfuEntry*) iter->data;
+        gchar*              cmdline =
+            garcon_menu_item_get_command_expanded(entry->garcon_item);
+
+        if (cmdline && g_hash_table_contains(set_hidden, g_strstrip(cmdline)))
+        {
+            entry->hidden = TRUE;
+        }
+
+        g_free(cmdline);
+
+        if (entry->hidden)
+        {
+            continue;
+        }
+
+        // Also hide entries that are only meant for other desktops (eg.
+        // OnlyShowIn=KDE background services), they don't work here
+        //
+        gchar* uri  = garcon_menu_item_get_uri(entry->garcon_item);
+        gchar* path = uri ? g_filename_from_uri(uri, NULL, NULL) : NULL;
+
+        g_free(uri);
+
+        if (path)
+        {
+            GDesktopAppInfo* app_info =
+                g_desktop_app_info_new_from_filename(path);
+
+            if (app_info)
+            {
+                entry->hidden = !g_desktop_app_info_get_show_in(app_info, NULL);
+                g_object_unref(app_info);
+            }
+
+            g_free(path);
+        }
+    }
+
+    g_hash_table_destroy(set_hidden);
 }
 
 static void wintc_start_mfu_tracker_load_winners(

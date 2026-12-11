@@ -8,12 +8,14 @@
 #include <wintc/comctl.h>
 #include <wintc/comgtk.h>
 #include <wintc/exec.h>
+#include <wintc/netshell.h>
 #include <wintc/shelldpa.h>
 #include <wintc/shlang.h>
 
 #include "menumod.h"
 #include "mfu.h"
 #include "personal.h"
+#include "../systray/network.h"
 #include "progmenu.h"
 #include "shared.h"
 #include "toolbar.h"
@@ -91,6 +93,27 @@ static void on_menu_item_launcher_activate(
 );
 static void on_userpic_changed(
     gpointer user_data
+);
+static void refresh_connect_to_menu(
+    WinTCToolbarStart* toolbar_start
+);
+static void add_connect_to_item(
+    const gchar*        connection_name,
+    const gchar* const* icon_names,
+    gpointer            handle,
+    gpointer            user_data
+);
+static GtkWidget* create_submenu_item(
+    const gchar* label
+);
+
+static void on_menu_item_connection_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+);
+static void on_menu_item_show_all_connections_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
 );
 static void on_menu_item_recent_activated(
     GtkRecentChooser* self,
@@ -281,6 +304,18 @@ void create_personal_menu(
         toolbar_start
     );
 
+    // Attach Connect To submenu, its items are filled in each time the Start
+    // menu opens since connections come and go
+    //
+    toolbar_start->personal.menu_connect_to = gtk_menu_new();
+
+    gtk_menu_item_set_submenu(
+        GTK_MENU_ITEM(gtk_builder_get_object(builder, "menuitem-connect-to")),
+        toolbar_start->personal.menu_connect_to
+    );
+
+    refresh_connect_to_menu(toolbar_start);
+
     // Attach All Programs submenu
     //
     gtk_menu_item_set_submenu(
@@ -450,6 +485,8 @@ void open_personal_menu(
     {
         refresh_personal_menu(toolbar_start);
     }
+
+    refresh_connect_to_menu(toolbar_start);
 
     wintc_dpa_show_popup(
         toolbar_start->personal.popup_menu,
@@ -763,6 +800,109 @@ static GtkWidget* create_personal_menu_item_from_desktop_entry(
             signal_tuple
         );
     }
+
+    return menu_item;
+}
+
+static void refresh_connect_to_menu(
+    WinTCToolbarStart* toolbar_start
+)
+{
+    static const gchar* const S_ICONS_SHOW_ALL[] = {
+        "preferences-system-network",
+        NULL
+    };
+
+    GtkWidget* menu = toolbar_start->personal.menu_connect_to;
+
+    wintc_container_clear(GTK_CONTAINER(menu), TRUE);
+
+    // One item per connection, same names and icons as the notification area
+    //
+    wintc_notification_network_foreach_connection(
+        add_connect_to_item,
+        menu
+    );
+
+    GList* children = gtk_container_get_children(GTK_CONTAINER(menu));
+
+    if (children)
+    {
+        gtk_menu_shell_append(
+            GTK_MENU_SHELL(menu),
+            gtk_separator_menu_item_new()
+        );
+    }
+
+    g_list_free(children);
+
+    // ...then Show all connections, like XP
+    //
+    GtkWidget* item_show_all = create_submenu_item(_("Show all connections"));
+
+    wintc_net_image_set_icon_names(
+        GTK_IMAGE(g_object_get_data(G_OBJECT(item_show_all), "image")),
+        S_ICONS_SHOW_ALL,
+        16
+    );
+
+    g_signal_connect(
+        item_show_all,
+        "activate",
+        G_CALLBACK(on_menu_item_show_all_connections_activate),
+        NULL
+    );
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item_show_all);
+
+    gtk_widget_show_all(menu);
+}
+
+static void add_connect_to_item(
+    const gchar*        connection_name,
+    const gchar* const* icon_names,
+    gpointer            handle,
+    gpointer            user_data
+)
+{
+    GtkWidget* menu      = GTK_WIDGET(user_data);
+    GtkWidget* menu_item = create_submenu_item(connection_name);
+
+    wintc_net_image_set_icon_names(
+        GTK_IMAGE(g_object_get_data(G_OBJECT(menu_item), "image")),
+        icon_names,
+        16
+    );
+
+    g_object_set_data(G_OBJECT(menu_item), "net-handle", handle);
+
+    g_signal_connect(
+        menu_item,
+        "activate",
+        G_CALLBACK(on_menu_item_connection_activate),
+        NULL
+    );
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), menu_item);
+}
+
+static GtkWidget* create_submenu_item(
+    const gchar* label
+)
+{
+    GtkWidget* box       = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* image     = gtk_image_new();
+    GtkWidget* lbl       = gtk_label_new(label);
+    GtkWidget* menu_item = gtk_menu_item_new();
+
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+
+    gtk_box_pack_start(GTK_BOX(box), image, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), lbl,   TRUE,  TRUE,  0);
+
+    gtk_container_add(GTK_CONTAINER(menu_item), box);
+
+    g_object_set_data(G_OBJECT(menu_item), "image", image);
 
     return menu_item;
 }
@@ -1305,4 +1445,27 @@ static void on_userpic_changed(
 )
 {
     refresh_userpic((WinTCToolbarStart*) user_data);
+}
+
+static void on_menu_item_connection_activate(
+    GtkMenuItem* self,
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    wintc_notification_network_activate_connection(
+        g_object_get_data(G_OBJECT(self), "net-handle")
+    );
+}
+
+static void on_menu_item_show_all_connections_activate(
+    WINTC_UNUSED(GtkMenuItem* self),
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    GError* error = NULL;
+
+    if (!wintc_launch_action(WINTC_ACTION_CONNECTTO, &error))
+    {
+        wintc_nice_error_and_clear(&error, NULL);
+    }
 }

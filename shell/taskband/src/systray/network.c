@@ -114,6 +114,10 @@ static gint net_compare_devices(
     gconstpointer a,
     gconstpointer b
 );
+static gint net_compare_adapters_by_name(
+    gconstpointer a,
+    gconstpointer b
+);
 
 static void action_disable(
     GSimpleAction* action,
@@ -270,6 +274,15 @@ struct _WinTCNotificationNetwork
 };
 
 //
+// STATIC DATA
+//
+
+// The tray network controller, so other parts of the taskband (the Start
+// menu's Connect To submenu) can list and open the same connections
+//
+static WinTCNotificationNetwork* S_NETWORK_INSTANCE = NULL;
+
+//
 // GTK TYPE DEFINITIONS & CTORS
 //
 G_DEFINE_TYPE(
@@ -394,6 +407,11 @@ static void wintc_notification_network_constructed(
     //
     network->client = wintc_net_client_new();
 
+    if (!S_NETWORK_INSTANCE)
+    {
+        S_NETWORK_INSTANCE = network;
+    }
+
     network->sigid_devices_changed =
         g_signal_connect(
             network->client,
@@ -410,6 +428,11 @@ static void wintc_notification_network_dispose(
 )
 {
     WinTCNotificationNetwork* network = WINTC_NOTIFICATION_NETWORK(object);
+
+    if (S_NETWORK_INSTANCE == network)
+    {
+        S_NETWORK_INSTANCE = NULL;
+    }
 
     g_clear_signal_handler(
         &(network->sigid_theme_changed),
@@ -456,6 +479,66 @@ static void wintc_notification_network_dispose(
 
     (G_OBJECT_CLASS(wintc_notification_network_parent_class))
         ->dispose(object);
+}
+
+//
+// PUBLIC FUNCTIONS
+//
+void wintc_notification_network_foreach_connection(
+    WinTCNetConnectionFunc func,
+    gpointer               user_data
+)
+{
+    if (!S_NETWORK_INSTANCE)
+    {
+        return;
+    }
+
+    // XP lists the connections by name
+    //
+    GList* sorted =
+        g_list_sort(
+            g_list_copy(S_NETWORK_INSTANCE->adapters),
+            net_compare_adapters_by_name
+        );
+
+    for (GList* iter = sorted; iter; iter = iter->next)
+    {
+        WinTCNetAdapter* adapter = (WinTCNetAdapter*) iter->data;
+
+        func(
+            adapter->connection_name,
+            wintc_net_get_tray_icon_names(
+                adapter->kind,
+                wintc_net_device_get_state(adapter->device),
+                WINTC_NET_ACTIVITY_NONE,
+                0
+            ),
+            adapter,
+            user_data
+        );
+    }
+
+    g_list_free(sorted);
+}
+
+gboolean wintc_notification_network_activate_connection(
+    gpointer handle
+)
+{
+    // The connection may have gone away since the caller listed it
+    //
+    if (
+        !S_NETWORK_INSTANCE ||
+        !g_list_find(S_NETWORK_INSTANCE->adapters, handle)
+    )
+    {
+        return FALSE;
+    }
+
+    wintc_net_adapter_do_default_action((WinTCNetAdapter*) handle);
+
+    return TRUE;
 }
 
 //
@@ -1370,4 +1453,16 @@ static gboolean on_timeout_anim(
     wintc_net_adapter_update_icon(adapter);
 
     return G_SOURCE_CONTINUE;
+}
+
+static gint net_compare_adapters_by_name(
+    gconstpointer a,
+    gconstpointer b
+)
+{
+    return
+        g_utf8_collate(
+            ((const WinTCNetAdapter*) a)->connection_name,
+            ((const WinTCNetAdapter*) b)->connection_name
+        );
 }
