@@ -28,4 +28,10 @@ GtkWidget* taskbutton_bar_new(void);
 
 G_END_DECLS
 
+//
+// Set on a task button (via g_object_set_data) while it is being dragged to
+// reorder, so the click on release can be ignored
+//
+#define TASKBUTTON_DRAGGED_KEY "wintc-taskbutton-dragged"
+
 #endif

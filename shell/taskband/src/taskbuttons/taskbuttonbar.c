@@ -9,6 +9,7 @@
 #define TASKBUTTON_MAX_WIDTH        160
 #define TASKBUTTON_MIN_WIDTH        52
 #define TASKBUTTON_BAR_UPDOWN_WIDTH 17
+#define TASKBUTTON_DRAG_THRESHOLD   8
 
 //
 // GTK OOP CLASS/INSTANCE DEFINITIONS
@@ -25,6 +26,12 @@ struct _TaskButtonBar
     GSList*        buttons;
     gboolean       flip_bias;
     WindowMonitor* window_monitor;
+
+    // Drag to reorder state
+    //
+    GtkWidget*     drag_button;
+    gdouble        drag_start_x;
+    gboolean       dragging;
 };
 
 //
@@ -86,6 +93,17 @@ static gboolean taskbutton_bar_has_button(
 
 static gboolean cb_timeout_taskband_flip_bias(
     gpointer user_data
+);
+
+static gboolean on_button_button_press_event(
+    GtkWidget*      self,
+    GdkEventButton* event,
+    gpointer        user_data
+);
+static gboolean on_button_motion_notify_event(
+    GtkWidget*      self,
+    GdkEventMotion* event,
+    gpointer        user_data
 );
 
 //
@@ -186,6 +204,23 @@ static void taskbutton_bar_add(
 
     gtk_widget_set_parent(widget, GTK_WIDGET(container));
 
+    // Hook up drag to reorder
+    //
+    gtk_widget_add_events(widget, GDK_BUTTON_MOTION_MASK);
+
+    g_signal_connect(
+        widget,
+        "button-press-event",
+        G_CALLBACK(on_button_button_press_event),
+        container
+    );
+    g_signal_connect(
+        widget,
+        "motion-notify-event",
+        G_CALLBACK(on_button_motion_notify_event),
+        container
+    );
+
     if (taskbutton_bar->flip_bias)
     {
         taskbutton_bar->buttons =
@@ -237,6 +272,14 @@ static void taskbutton_bar_remove(
     {
         return;
     }
+
+    if (taskbutton_bar->drag_button == widget)
+    {
+        taskbutton_bar->drag_button = NULL;
+        taskbutton_bar->dragging    = FALSE;
+    }
+
+    g_signal_handlers_disconnect_by_data(widget, container);
 
     gtk_widget_unparent(GTK_WIDGET(to_remove->data));
 
@@ -470,4 +513,105 @@ static gboolean cb_timeout_taskband_flip_bias(
     taskbutton_bar->flip_bias = FALSE;
 
     return G_SOURCE_REMOVE;
+}
+
+static gboolean on_button_button_press_event(
+    GtkWidget*      self,
+    GdkEventButton* event,
+    gpointer        user_data
+)
+{
+    TaskButtonBar* taskbutton_bar = TASKBUTTON_BAR(user_data);
+
+    if (event->button == GDK_BUTTON_PRIMARY && event->type == GDK_BUTTON_PRESS)
+    {
+        taskbutton_bar->drag_button  = self;
+        taskbutton_bar->drag_start_x = event->x_root;
+        taskbutton_bar->dragging     = FALSE;
+    }
+
+    return FALSE;
+}
+
+static gboolean on_button_motion_notify_event(
+    GtkWidget*      self,
+    GdkEventMotion* event,
+    gpointer        user_data
+)
+{
+    TaskButtonBar* taskbutton_bar = TASKBUTTON_BAR(user_data);
+
+    if (
+        taskbutton_bar->drag_button != self ||
+        !(event->state & GDK_BUTTON1_MASK)
+    )
+    {
+        return FALSE;
+    }
+
+    if (!(taskbutton_bar->dragging))
+    {
+        if (
+            ABS(event->x_root - taskbutton_bar->drag_start_x) <
+                TASKBUTTON_DRAG_THRESHOLD
+        )
+        {
+            return FALSE;
+        }
+
+        // Past the threshold - this is a reorder, not a click, let the window
+        // monitor know so it doesn't minimize/restore on release
+        //
+        taskbutton_bar->dragging = TRUE;
+
+        g_object_set_data(
+            G_OBJECT(self),
+            TASKBUTTON_DRAGGED_KEY,
+            GINT_TO_POINTER(TRUE)
+        );
+    }
+
+    // Work out which slot the pointer is over (allocations of our children
+    // share the same coordinate space)
+    //
+    GtkAllocation self_alloc;
+
+    gtk_widget_get_allocation(self, &self_alloc);
+
+    gint   pointer_x  = self_alloc.x + (gint) event->x;
+    gint   cur_idx    = g_slist_index(taskbutton_bar->buttons, self);
+    gint   target_idx = -1;
+    gint   i          = 0;
+
+    for (GSList* iter = taskbutton_bar->buttons; iter; iter = iter->next, i++)
+    {
+        GtkWidget*    button = GTK_WIDGET(iter->data);
+        GtkAllocation alloc;
+
+        if (!gtk_widget_get_visible(button))
+        {
+            break;
+        }
+
+        gtk_widget_get_allocation(button, &alloc);
+
+        target_idx = i;
+
+        if (pointer_x < alloc.x + alloc.width)
+        {
+            break;
+        }
+    }
+
+    if (target_idx >= 0 && target_idx != cur_idx)
+    {
+        taskbutton_bar->buttons =
+            g_slist_remove(taskbutton_bar->buttons, self);
+        taskbutton_bar->buttons =
+            g_slist_insert(taskbutton_bar->buttons, self, target_idx);
+
+        gtk_widget_queue_resize(GTK_WIDGET(taskbutton_bar));
+    }
+
+    return TRUE;
 }

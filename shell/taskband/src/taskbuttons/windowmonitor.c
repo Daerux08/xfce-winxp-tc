@@ -5,6 +5,7 @@
 #include <wintc/comgtk.h>
 #include <wintc/shelldpa.h>
 
+#include "taskbuttonbar.h"
 #include "windowmonitor.h"
 
 //
@@ -118,6 +119,9 @@ static gboolean on_window_button_button_release_event(
     GtkWidget*      self,
     GdkEventButton* event,
     gpointer        user_data
+);
+static gboolean cb_idle_restore_button_state(
+    GtkToggleButton* button
 );
 static void on_window_button_drag_leave(
     GtkWidget*      self,
@@ -787,6 +791,32 @@ static gboolean on_window_button_button_release_event(
     GtkToggleButton*     toggle_button  = GTK_TOGGLE_BUTTON(self);
     WindowManagerSingle* window_manager = (WindowManagerSingle*) user_data;
 
+    // Released after dragging the button to reorder it - don't treat this as
+    // a click, and put the pressed state back once GTK has toggled it
+    //
+    if (
+        event->button == GDK_BUTTON_PRIMARY &&
+        g_object_get_data(G_OBJECT(self), TASKBUTTON_DRAGGED_KEY)
+    )
+    {
+        g_object_set_data(G_OBJECT(self), TASKBUTTON_DRAGGED_KEY, NULL);
+
+        g_object_set_data(
+            G_OBJECT(self),
+            "wintc-taskbutton-restore-active",
+            GINT_TO_POINTER(gtk_toggle_button_get_active(toggle_button))
+        );
+
+        g_idle_add_full(
+            G_PRIORITY_DEFAULT,
+            (GSourceFunc) cb_idle_restore_button_state,
+            g_object_ref(self),
+            g_object_unref
+        );
+
+        return FALSE;
+    }
+
     switch (event->button) {
         case GDK_BUTTON_PRIMARY:
         {
@@ -909,4 +939,21 @@ static gboolean on_window_button_drag_motion(
         );
 
     return TRUE;
+}
+
+static gboolean cb_idle_restore_button_state(
+    GtkToggleButton* button
+)
+{
+    gtk_toggle_button_set_active(
+        button,
+        GPOINTER_TO_INT(
+            g_object_get_data(
+                G_OBJECT(button),
+                "wintc-taskbutton-restore-active"
+            )
+        )
+    );
+
+    return G_SOURCE_REMOVE;
 }
