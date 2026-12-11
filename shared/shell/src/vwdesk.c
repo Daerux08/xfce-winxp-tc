@@ -271,6 +271,8 @@ static void wintc_sh_view_desktop_class_init(
     // Assign GUID paths to built-in desktop items - kind of rubbish but
     // whatever
     //
+    S_DESKTOP_ITEMS[0].priv =
+        g_strdup(wintc_sh_get_place_path(WINTC_SH_PLACE_DOCUMENTS));
     S_DESKTOP_ITEMS[1].priv = wintc_sh_path_for_guid(WINTC_SH_GUID_DRIVES);
     S_DESKTOP_ITEMS[3].priv = wintc_sh_path_for_guid(WINTC_SH_GUID_RECYCLEBIN);
 
