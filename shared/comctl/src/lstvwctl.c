@@ -14,7 +14,12 @@
 #define DRAG_THRESHOLD    5
 #define HITBOX_LARGE_ICON 32
 
-#define CELL_SIZE_LARGE_ICON 75
+#define CELL_WIDTH_LARGE_ICON      90
+#define CELL_MIN_HEIGHT_LARGE_ICON 75
+#define CELL_LABEL_OFFSET          35
+#define CELL_LABEL_MAX_LINES       2
+#define CELL_ICON_TOP_PADDING      2
+#define CELL_BOTTOM_PADDING        8
 
 #define ICON_IS_COMMITTED(i) (i->icon && i->text)
 
@@ -120,6 +125,39 @@ static void wintc_ctl_list_view_get_max_icon_pos(
     WinTCCtlListView* list_view,
     gint*             x,
     gint*             y
+);
+static gint wintc_ctl_list_view_get_cell_height(
+    WinTCCtlListView* list_view
+);
+static void wintc_ctl_list_view_get_cell_at_pos(
+    WinTCCtlListView* list_view,
+    gint              x,
+    gint              y,
+    gint*             cell_x,
+    gint*             cell_y
+);
+static void wintc_ctl_list_view_get_icon_pos_for_cell_xy(
+    WinTCCtlListView* list_view,
+    gint              cell_x,
+    gint              cell_y,
+    gint*             x,
+    gint*             y
+);
+static gboolean wintc_ctl_list_view_is_cell_free(
+    WinTCCtlListView*     list_view,
+    gint                  cell_x,
+    gint                  cell_y,
+    WinTCCtlListViewIcon* exclude
+);
+static void wintc_ctl_list_view_place_icon_in_free_cell(
+    WinTCCtlListView*     list_view,
+    WinTCCtlListViewIcon* icon,
+    gint                  want_x,
+    gint                  want_y
+);
+static gint wintc_ctl_list_view_get_cell_size(
+    WinTCCtlListView* list_view,
+    GtkOrientation    orientation
 );
 static void wintc_ctl_list_view_get_next_icon_pos_for_cell(
     WinTCCtlListView* list_view,
@@ -1269,17 +1307,25 @@ static void wintc_ctl_list_view_commit_icon_drag(
         WinTCCtlListViewIcon* large_icon =
             (WinTCCtlListViewIcon*) iter->data;
 
-        large_icon->hitbox_icon.x  += list_view->motion_rect.width;
-        large_icon->hitbox_icon.y  += list_view->motion_rect.height;
-        large_icon->hitbox_label.x += list_view->motion_rect.width;
-        large_icon->hitbox_label.y += list_view->motion_rect.height;
-
-        // Track max icon pos
+        // Align to grid: snap the dropped icon into the nearest free cell
         //
-        list_view->itempos_max.x =
-            MAX(list_view->itempos_max.x, large_icon->hitbox_icon.x);
-        list_view->itempos_max.y =
-            MAX(list_view->itempos_max.y, large_icon->hitbox_icon.y);
+        gint cell_x;
+        gint cell_y;
+
+        wintc_ctl_list_view_get_cell_at_pos(
+            list_view,
+            large_icon->hitbox_icon.x + list_view->motion_rect.width,
+            large_icon->hitbox_icon.y + list_view->motion_rect.height,
+            &cell_x,
+            &cell_y
+        );
+
+        wintc_ctl_list_view_place_icon_in_free_cell(
+            list_view,
+            large_icon,
+            cell_x,
+            cell_y
+        );
     }
 
     gtk_widget_queue_resize(GTK_WIDGET(list_view));
@@ -1307,8 +1353,8 @@ static PangoLayout* wintc_ctl_list_view_create_pango_layout(
 
     pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
     pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
-    pango_layout_set_height(layout, -3);
-    pango_layout_set_width(layout, CELL_SIZE_LARGE_ICON * PANGO_SCALE);
+    pango_layout_set_height(layout, -CELL_LABEL_MAX_LINES);
+    pango_layout_set_width(layout, (CELL_WIDTH_LARGE_ICON - 4) * PANGO_SCALE);
     pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
 
     return layout;
@@ -1387,12 +1433,242 @@ static void wintc_ctl_list_view_get_max_icon_pos(
     gint*             y
 )
 {
-    gint offset =
+    gint offset_x =
         HITBOX_LARGE_ICON +
-        ((CELL_SIZE_LARGE_ICON - HITBOX_LARGE_ICON) / 2);
+        ((CELL_WIDTH_LARGE_ICON - HITBOX_LARGE_ICON) / 2);
+    gint offset_y =
+        wintc_ctl_list_view_get_cell_height(list_view) -
+        CELL_ICON_TOP_PADDING;
 
-    WINTC_SAFE_REF_SET(x, list_view->itempos_max.x + offset);
-    WINTC_SAFE_REF_SET(y, list_view->itempos_max.y + offset);
+    WINTC_SAFE_REF_SET(x, list_view->itempos_max.x + offset_x);
+    WINTC_SAFE_REF_SET(y, list_view->itempos_max.y + offset_y);
+}
+
+static void wintc_ctl_list_view_get_cell_at_pos(
+    WinTCCtlListView* list_view,
+    gint              x,
+    gint              y,
+    gint*             cell_x,
+    gint*             cell_y
+)
+{
+    gint cell_h = wintc_ctl_list_view_get_cell_height(list_view);
+    gint cols   =
+        MAX(
+            gtk_widget_get_allocated_width(GTK_WIDGET(list_view)) /
+                CELL_WIDTH_LARGE_ICON,
+            1
+        );
+    gint rows   =
+        MAX(
+            gtk_widget_get_allocated_height(GTK_WIDGET(list_view)) / cell_h,
+            1
+        );
+
+    // Positions are of the icon's top-left, so measure from the icon's
+    // centre to find the closest cell
+    //
+    gint cx = (x + (HITBOX_LARGE_ICON / 2)) / CELL_WIDTH_LARGE_ICON;
+    gint cy = (y + (HITBOX_LARGE_ICON / 2)) / cell_h;
+
+    *cell_x = CLAMP(cx, 0, cols - 1);
+    *cell_y = CLAMP(cy, 0, rows - 1);
+}
+
+static void wintc_ctl_list_view_get_icon_pos_for_cell_xy(
+    WinTCCtlListView* list_view,
+    gint              cell_x,
+    gint              cell_y,
+    gint*             x,
+    gint*             y
+)
+{
+    gint cell_h = wintc_ctl_list_view_get_cell_height(list_view);
+
+    *x = (cell_x * CELL_WIDTH_LARGE_ICON) +
+         ((CELL_WIDTH_LARGE_ICON - HITBOX_LARGE_ICON) / 2);
+    *y = (cell_y * cell_h) + CELL_ICON_TOP_PADDING;
+}
+
+static gboolean wintc_ctl_list_view_is_cell_free(
+    WinTCCtlListView*     list_view,
+    gint                  cell_x,
+    gint                  cell_y,
+    WinTCCtlListViewIcon* exclude
+)
+{
+    for (GList* iter = list_view->list_icons; iter; iter = iter->next)
+    {
+        WinTCCtlListViewIcon* other = (WinTCCtlListViewIcon*) iter->data;
+
+        // Skip the icon being placed, and icons not positioned yet
+        //
+        if (other == exclude || other->realize_idx >= 0)
+        {
+            continue;
+        }
+
+        gint other_x;
+        gint other_y;
+
+        wintc_ctl_list_view_get_cell_at_pos(
+            list_view,
+            other->hitbox_icon.x,
+            other->hitbox_icon.y,
+            &other_x,
+            &other_y
+        );
+
+        if (other_x == cell_x && other_y == cell_y)
+        {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+static void wintc_ctl_list_view_place_icon_in_free_cell(
+    WinTCCtlListView*     list_view,
+    WinTCCtlListViewIcon* icon,
+    gint                  want_x,
+    gint                  want_y
+)
+{
+    gint cell_h = wintc_ctl_list_view_get_cell_height(list_view);
+    gint cols   =
+        MAX(
+            gtk_widget_get_allocated_width(GTK_WIDGET(list_view)) /
+                CELL_WIDTH_LARGE_ICON,
+            1
+        );
+    gint rows   =
+        MAX(
+            gtk_widget_get_allocated_height(GTK_WIDGET(list_view)) / cell_h,
+            1
+        );
+    gint found_x = want_x;
+    gint found_y = want_y;
+
+    if (
+        !wintc_ctl_list_view_is_cell_free(list_view, want_x, want_y, icon)
+    )
+    {
+        // Search outward in rings for the closest free cell, preferring
+        // cells down the same column like Windows does
+        //
+        gboolean found    = FALSE;
+        gint     max_ring = MAX(cols, rows);
+
+        for (gint ring = 1; ring <= max_ring && !found; ring++)
+        {
+            for (gint dx = -ring; dx <= ring && !found; dx++)
+            {
+                for (gint dy = -ring; dy <= ring && !found; dy++)
+                {
+                    if (MAX(ABS(dx), ABS(dy)) != ring)
+                    {
+                        continue;
+                    }
+
+                    gint cx = want_x + dx;
+                    gint cy = want_y + dy;
+
+                    if (cx < 0 || cy < 0 || cx >= cols || cy >= rows)
+                    {
+                        continue;
+                    }
+
+                    if (
+                        wintc_ctl_list_view_is_cell_free(
+                            list_view,
+                            cx,
+                            cy,
+                            icon
+                        )
+                    )
+                    {
+                        found_x = cx;
+                        found_y = cy;
+                        found   = TRUE;
+                    }
+                }
+            }
+        }
+
+        // When placing a new icon at the origin, fill columns top to bottom
+        // instead
+        //
+        if (want_x == 0 && want_y == 0)
+        {
+            found = FALSE;
+
+            for (gint i = 0; i < cols * rows && !found; i++)
+            {
+                gint cx = i / rows;
+                gint cy = i % rows;
+
+                if (
+                    wintc_ctl_list_view_is_cell_free(list_view, cx, cy, icon)
+                )
+                {
+                    found_x = cx;
+                    found_y = cy;
+                    found   = TRUE;
+                }
+            }
+        }
+    }
+
+    gint x;
+    gint y;
+
+    wintc_ctl_list_view_get_icon_pos_for_cell_xy(
+        list_view,
+        found_x,
+        found_y,
+        &x,
+        &y
+    );
+
+    wintc_ctl_list_view_move_icon(list_view, icon, x, y);
+}
+
+static gint wintc_ctl_list_view_get_cell_height(
+    WinTCCtlListView* list_view
+)
+{
+    // Cells are tall enough for the icon plus the maximum number of label
+    // lines in the current font, so labels never spill into the next row
+    //
+    PangoContext*     ctx     =
+        gtk_widget_get_pango_context(GTK_WIDGET(list_view));
+    PangoFontMetrics* metrics =
+        pango_context_get_metrics(ctx, NULL, NULL);
+
+    gint line_h =
+        PANGO_PIXELS(
+            pango_font_metrics_get_ascent(metrics) +
+            pango_font_metrics_get_descent(metrics)
+        );
+
+    pango_font_metrics_unref(metrics);
+
+    return MAX(
+        CELL_MIN_HEIGHT_LARGE_ICON,
+        CELL_ICON_TOP_PADDING + CELL_LABEL_OFFSET +
+            (line_h * CELL_LABEL_MAX_LINES) + CELL_BOTTOM_PADDING
+    );
+}
+
+static gint wintc_ctl_list_view_get_cell_size(
+    WinTCCtlListView* list_view,
+    GtkOrientation    orientation
+)
+{
+    return orientation == GTK_ORIENTATION_HORIZONTAL ?
+        CELL_WIDTH_LARGE_ICON :
+        wintc_ctl_list_view_get_cell_height(list_view);
 }
 
 static void wintc_ctl_list_view_get_next_icon_pos_for_cell(
@@ -1411,29 +1687,30 @@ static void wintc_ctl_list_view_get_next_icon_pos_for_cell(
     gint per_col;
     gint widget_h = gtk_widget_get_allocated_height(GTK_WIDGET(list_view));
     gint widget_w = gtk_widget_get_allocated_width(GTK_WIDGET(list_view));
+    gint cell_h   = wintc_ctl_list_view_get_cell_height(list_view);
 
     if (list_view->orientation == GTK_ORIENTATION_HORIZONTAL)
     {
-        per_col = widget_w / CELL_SIZE_LARGE_ICON;
+        per_col = MAX(widget_w / CELL_WIDTH_LARGE_ICON, 1);
 
         cell_x = cell_idx % per_col;
         cell_y = cell_idx / per_col;
     }
     else // GTK_ORIENTATION_VERTICAL
     {
-        per_col = widget_h / CELL_SIZE_LARGE_ICON;
+        per_col = MAX(widget_h / cell_h, 1);
 
         cell_x = cell_idx / per_col;
         cell_y = cell_idx % per_col;
     }
 
-    basis_x = cell_x * CELL_SIZE_LARGE_ICON;
-    basis_y = cell_y * CELL_SIZE_LARGE_ICON;
+    basis_x = cell_x * CELL_WIDTH_LARGE_ICON;
+    basis_y = cell_y * cell_h;
 
     // Add offset to icon
     //
-    *x = basis_x + ((CELL_SIZE_LARGE_ICON - HITBOX_LARGE_ICON) / 2);
-    *y = basis_y + 2;
+    *x = basis_x + ((CELL_WIDTH_LARGE_ICON - HITBOX_LARGE_ICON) / 2);
+    *y = basis_y + CELL_ICON_TOP_PADDING;
 }
 
 static GtkTreePath* wintc_ctl_list_view_get_path_for_icon(
@@ -1458,6 +1735,7 @@ static void wintc_ctl_list_view_get_preferred_size(
 )
 {
     gint required;
+    gint minimum = -1;
 
     //
     // A bit of clarification for the meaning of 'orientation' as it pertains
@@ -1480,27 +1758,37 @@ static void wintc_ctl_list_view_get_preferred_size(
     {
         if (list_view->orientation != orientation)
         {
+            gint cell_wrap =
+                wintc_ctl_list_view_get_cell_size(list_view, orientation);
+
             if (provided_size < 0)
             {
                 required =
                     g_sequence_get_length(list_view->seq_icons) *
-                    CELL_SIZE_LARGE_ICON;
+                    cell_wrap;
+                minimum  = cell_wrap;
             }
             else
             {
-                gint cols = MAX(provided_size / CELL_SIZE_LARGE_ICON, 1);
+                gint cell_fill =
+                    wintc_ctl_list_view_get_cell_size(
+                        list_view,
+                        list_view->orientation
+                    );
+                gint cols = MAX(provided_size / cell_fill, 1);
                 gint rows =
                     ceil(
                         (gdouble) 
                         g_sequence_get_length(list_view->seq_icons) / cols
                     );
 
-                required = rows * CELL_SIZE_LARGE_ICON;
+                required = rows * cell_wrap;
             }
         }
         else
         {
-            required = CELL_SIZE_LARGE_ICON;
+            required =
+                wintc_ctl_list_view_get_cell_size(list_view, orientation);
         }
     }
     else
@@ -1512,8 +1800,8 @@ static void wintc_ctl_list_view_get_preferred_size(
         );
     }
 
-    *minimum_size = required;
-    *natural_size = required;
+    *minimum_size = minimum >= 0 ? minimum : required;
+    *natural_size = MAX(required, *minimum_size);
 }
 
 static gboolean wintc_ctl_list_view_has_solid_bg(
@@ -1622,21 +1910,11 @@ static void wintc_ctl_list_view_insert_icon(
         }
         else
         {
-            gint target_x;
-            gint target_y;
-
-            wintc_ctl_list_view_get_next_icon_pos_for_cell(
-                list_view,
-                list_view->itempos_count,
-                &target_x,
-                &target_y
-            );
-
-            wintc_ctl_list_view_move_icon(
+            wintc_ctl_list_view_place_icon_in_free_cell(
                 list_view,
                 icon,
-                target_x,
-                target_y
+                0,
+                0
             );
         }
 
@@ -1987,7 +2265,7 @@ static void wintc_ctl_list_view_update_icon_text_shadow(
         icon->hitbox_icon.x +
         (icon->hitbox_icon.width / 2) - (icon->hitbox_label.width / 2);
     icon->hitbox_label.y =
-        icon->hitbox_icon.y + 35;
+        icon->hitbox_icon.y + CELL_LABEL_OFFSET;
 
     icon->offset_label_render.x = extents.x;
 //    icon->offset_label_render.y = extents.y;
