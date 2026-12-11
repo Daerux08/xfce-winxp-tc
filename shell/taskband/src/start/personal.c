@@ -808,11 +808,6 @@ static void refresh_connect_to_menu(
     WinTCToolbarStart* toolbar_start
 )
 {
-    static const gchar* const S_ICONS_SHOW_ALL[] = {
-        "preferences-system-network",
-        NULL
-    };
-
     GtkWidget* menu = toolbar_start->personal.menu_connect_to;
 
     wintc_container_clear(GTK_CONTAINER(menu), TRUE);
@@ -840,11 +835,17 @@ static void refresh_connect_to_menu(
     //
     GtkWidget* item_show_all = create_submenu_item(_("Show all connections"));
 
-    wintc_net_image_set_icon_names(
-        GTK_IMAGE(g_object_get_data(G_OBJECT(item_show_all), "image")),
-        S_ICONS_SHOW_ALL,
-        16
+    // Same icon as the Connect To item itself
+    //
+    GtkImage* image_show_all =
+        GTK_IMAGE(g_object_get_data(G_OBJECT(item_show_all), "image"));
+
+    gtk_image_set_from_icon_name(
+        image_show_all,
+        "preferences-system-network",
+        GTK_ICON_SIZE_MENU
     );
+    gtk_image_set_pixel_size(image_show_all, 16);
 
     g_signal_connect(
         item_show_all,
