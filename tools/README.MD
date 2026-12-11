@@ -8,3 +8,4 @@ Each directory houses a tool or multiple tools related to a particular area of d
 Here is a brief overview of each subdirectory:
 - `locale` - contains tools for aiding in localization
 - `bldutils` - contains tools used by CMake build processes
+- `chkinst` - contains a script that checks an installed system is set up correctly
