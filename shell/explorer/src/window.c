@@ -246,6 +246,7 @@ struct _WinTCExplorerWindow
     // State
     //
     gchar* initial_path;
+    gchar* initial_ext_path;
 
     WinTCShextPathInfo local_path;
     gchar*             internet_path;
@@ -590,10 +591,25 @@ static void wintc_explorer_window_constructed(
             WINTC_EXPLORER_SIDEBAR_ID_WEB
         );
 
-        wintc_explorer_window_do_navigation_via_path(
-            wnd,
-            wnd->initial_path
-        );
+        if (wnd->initial_ext_path)
+        {
+            WinTCShextPathInfo path_info = { 0 };
+
+            path_info.base_path     = wnd->initial_path;
+            path_info.extended_path = wnd->initial_ext_path;
+
+            wintc_explorer_window_do_navigation_via_path_info(
+                wnd,
+                &path_info
+            );
+        }
+        else
+        {
+            wintc_explorer_window_do_navigation_via_path(
+                wnd,
+                wnd->initial_path
+            );
+        }
     }
 
     (G_OBJECT_CLASS(wintc_explorer_window_parent_class))->constructed(object);
@@ -645,6 +661,7 @@ static void wintc_explorer_window_finalize(
 
     g_free(wnd->active_sidebar_id);
     g_free(wnd->initial_path);
+    g_free(wnd->initial_ext_path);
     g_free(wnd->internet_path);
     wintc_shext_path_info_free_data(&(wnd->local_path));
 
@@ -704,7 +721,8 @@ static void wintc_explorer_window_set_property(
                 break;
             }
 
-            // FIXME: We don't handle extended paths yet!
+            // Keep the extended path too, eg. '::{GUID}??/Folder' when a
+            // folder on the desktop is opened
             //
             WinTCShextPathInfo path_info = { 0 };
 
@@ -715,6 +733,8 @@ static void wintc_explorer_window_set_property(
 
             wnd->initial_path =
                 g_steal_pointer(&(path_info.base_path));
+            wnd->initial_ext_path =
+                g_steal_pointer(&(path_info.extended_path));
 
             wintc_shext_path_info_free_data(&path_info);
 
