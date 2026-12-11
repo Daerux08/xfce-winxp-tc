@@ -447,7 +447,17 @@ void wintc_shext_path_info_demangle_uri(
     //
     // STEP 2: Check if there's an extended path
     //
-    const gchar* p_ext_delim = strstr(uri, "??");
+    //         The delimiter may arrive escaped (%3F%3F) when the path came in
+    //         via a GFile URI, eg. 'explorer "::{GUID}??/Folder"'
+    //
+    const gchar* p_ext_delim   = strstr(uri, "??");
+    gsize        ext_delim_len = 2;
+
+    if (!p_ext_delim)
+    {
+        p_ext_delim   = strstr(uri, "%3F%3F");
+        ext_delim_len = 6;
+    }
 
     if (p_ext_delim)
     {
@@ -458,7 +468,7 @@ void wintc_shext_path_info_demangle_uri(
         }
 
         path_info->extended_path =
-            wintc_substr(p_ext_delim + 2, NULL);
+            g_uri_unescape_string(p_ext_delim + ext_delim_len, NULL);
     }
 
     //
