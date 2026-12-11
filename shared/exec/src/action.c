@@ -89,10 +89,22 @@ gboolean wintc_launch_action(
                     NULL
                 );
 
-        // TODO: Replace with the Explorer search sidebar once it is
-        //       implemented (see shell/explorer/src/sidebars/srchside.c)
+        // Use the taskband search popup (the same one Win+S opens) if the
+        // Search toolbar extension is installed - the fallbacks below only
+        // kick in when a program is missing, and wintc-taskband exists even
+        // without the extension, so check for it up front
         //
         case WINTC_ACTION_SEARCH:
+            if (
+                g_file_test(
+                    WINTC_ASSETS_DIR "/toolbar/srchbar.desktop",
+                    G_FILE_TEST_EXISTS
+                )
+            )
+            {
+                return wintc_launch_command("wintc-taskband --search", error);
+            }
+
             return
                 wintc_launch_command_with_fallbacks(
                     error,
