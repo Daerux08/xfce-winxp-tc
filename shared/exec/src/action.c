@@ -6,6 +6,12 @@
 #include "../public/exec.h"
 
 //
+// PRIVATE CONSTANTS
+//
+#define CPL_PRINTERS_GUID "2ea9a9c1-bea4-41aa-a263-7fca5e22ced0"
+#define HELP_URL          "https://github.com/rozniak/xfce-winxp-tc/wiki"
+
+//
 // FORWARD DECLARATIONS
 //
 gboolean launch_exo_fm(
@@ -60,8 +66,53 @@ gboolean wintc_launch_action(
         case WINTC_ACTION_MIMEMGMT:
             return wintc_launch_command("xfce4-mime-settings", error);
 
+        // Prefer the WinTC Printers and Faxes applet when it's installed,
+        // it opens in Explorer via its shell namespace GUID
+        //
         case WINTC_ACTION_PRINTERS:
-            return wintc_launch_command("system-config-printer", error);
+            if (
+                g_file_test(
+                    WINTC_ASSETS_DIR "/cpl/printers.desktop",
+                    G_FILE_TEST_EXISTS
+                )
+            )
+            {
+                return
+                    wintc_launch_command(
+                        "explorer ::{" CPL_PRINTERS_GUID "}",
+                        error
+                    );
+            }
+
+            return
+                wintc_launch_command_with_fallbacks(
+                    error,
+                    "system-config-printer",
+                    "systemsettings kcm_printer_manager",
+                    NULL
+                );
+
+        // TODO: XP shows a submenu of connections here, for now open the
+        //       network connections manager that's available
+        //
+        case WINTC_ACTION_CONNECTTO:
+            return
+                wintc_launch_command_with_fallbacks(
+                    error,
+                    "nm-connection-editor",
+                    "systemsettings kcm_networkmanagement",
+                    "xfce4-settings-manager",
+                    NULL
+                );
+
+        case WINTC_ACTION_HELP:
+            return
+                wintc_launch_command_with_fallbacks(
+                    error,
+                    "exo-open --launch WebBrowser " HELP_URL,
+                    "xdg-open " HELP_URL,
+                    NULL
+                );
 
         case WINTC_ACTION_RUN:
             // TODO: In future we will handle missing components gracefully (say, if

@@ -264,10 +264,20 @@ GList* wintc_start_mfu_tracker_get_mfu_list(
         iter = iter->next, i++
     )
     {
+        WinTCStartMfuEntry* entry = (WinTCStartMfuEntry*) iter->data;
+
+        // The list is sorted by score, so once we hit programs that have
+        // never been launched we're done - don't pad the menu with them
+        //
+        if (entry->score <= 0)
+        {
+            break;
+        }
+
         list_mfu =
             g_list_prepend(
                 list_mfu,
-                ((WinTCStartMfuEntry*) iter->data)->garcon_item
+                entry->garcon_item
             );
     }
 
