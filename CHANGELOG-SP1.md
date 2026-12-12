@@ -4,6 +4,26 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: make the taskbar context menu work
+
+- **Cascade Windows**, **Tile Windows Horizontally** and **Tile Windows
+  Vertically** work: they arrange the normal, non-minimized windows on the
+  current workspace within the work area of the taskbar's monitor
+  (unmaximizing them first). Horizontal stacks windows top to bottom,
+  vertical places them side by side; with more windows both become a grid.
+  Cascade makes windows 2/3 of the work area, offset 28px each.
+- **Show the Desktop** toggles showing the desktop.
+- **Task Manager** opens the Task Manager (`taskmgr`).
+- These were all greyed out: the taskbar only provided the Toolbars actions.
+  Lock the Taskbar, Properties and New Toolbar are still greyed out (not
+  implemented yet).
+- The display protocol library (`libwintc-shelldpa`) has new optional window
+  management functions for this, for both libxfce4windowing and libwnck:
+  list a screen's windows, toggle show desktop, check whether a window is
+  normal and on the active workspace, and move/resize a window. They are
+  resolved separately from the required functions, so an older library
+  without them still works (the menu items then do nothing).
+
 ## Desktop and Explorer: working folder menu, Delete key, drop on Recycle Bin
 
 - **Folder right click menu**: Open, Explore, Cut, Copy, Create Shortcut,

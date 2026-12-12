@@ -213,4 +213,67 @@ extern void (*wintc_wndmgmt_window_unminimize) (
     guint64             timestamp
 );
 
+//
+// Optional window management - these are NULL when the window management
+// library in use doesn't provide them, so check before calling
+//
+
+/**
+ * Retrieves the windows on the specified screen.
+ *
+ * @param screen The screen.
+ * @return The list of windows, owned by the window management library - do
+ *         not free it.
+ */
+extern GList* (*wintc_wndmgmt_screen_get_windows) (
+    WinTCWndMgmtScreen* screen
+);
+
+/**
+ * Toggles showing the desktop (minimizing / restoring all windows).
+ *
+ * @param screen The screen.
+ */
+extern void (*wintc_wndmgmt_screen_toggle_show_desktop) (
+    WinTCWndMgmtScreen* screen
+);
+
+/**
+ * Determines whether the specified window is on the active workspace.
+ *
+ * @param window The window.
+ * @return True if the window is on the active workspace (or all of them).
+ */
+extern gboolean (*wintc_wndmgmt_window_is_on_active_workspace) (
+    WinTCWndMgmtWindow* window
+);
+
+/**
+ * Determines whether the specified window is a normal application window
+ * (not a desktop, dock, dialog etc.)
+ *
+ * @param window The window.
+ * @return True if the window is a normal window.
+ */
+extern gboolean (*wintc_wndmgmt_window_is_normal) (
+    WinTCWndMgmtWindow* window
+);
+
+/**
+ * Moves and resizes the specified window.
+ *
+ * @param window The window.
+ * @param x      The new X position.
+ * @param y      The new Y position.
+ * @param width  The new width.
+ * @param height The new height.
+ */
+extern void (*wintc_wndmgmt_window_set_geometry) (
+    WinTCWndMgmtWindow* window,
+    gint                x,
+    gint                y,
+    gint                width,
+    gint                height
+);
+
 #endif

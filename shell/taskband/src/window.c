@@ -1,4 +1,5 @@
 #include <gdk/gdk.h>
+#include <math.h>
 #include <glib.h>
 #include <gtk/gtk.h>
 #include <wintc/comgtk.h>
@@ -119,11 +120,62 @@ static const WinTCTaskbandToolbarId S_LAYOUT[] = {
     WINTC_TASKBAND_TOOLBAR_NOTIFICATION_AREA
 };
 
+static void action_wm_arrange(
+    GSimpleAction* action,
+    GVariant*      parameter,
+    gpointer       user_data
+);
+static void action_wm_showdesk(
+    GSimpleAction* action,
+    GVariant*      parameter,
+    gpointer       user_data
+);
+static void action_taskmgr(
+    GSimpleAction* action,
+    GVariant*      parameter,
+    gpointer       user_data
+);
+
 static GActionEntry S_ACTIONS[] = {
     {
         .name           = "toolbar-toggle",
         .activate       = action_toolbar_toggle,
         .parameter_type = "s",
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "wm-cascade",
+        .activate       = action_wm_arrange,
+        .parameter_type = NULL,
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "wm-tilehorz",
+        .activate       = action_wm_arrange,
+        .parameter_type = NULL,
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "wm-tilevert",
+        .activate       = action_wm_arrange,
+        .parameter_type = NULL,
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "wm-showdesk",
+        .activate       = action_wm_showdesk,
+        .parameter_type = NULL,
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "taskmgr",
+        .activate       = action_taskmgr,
+        .parameter_type = NULL,
         .state          = NULL,
         .change_state   = NULL
     }
@@ -976,4 +1028,180 @@ static gboolean on_window_map_event(
     WINTC_LOG_DEBUG("taskband: toolbar init complete");
 
     return TRUE;
+}
+
+//
+// WINDOW ARRANGEMENT (taskband context menu)
+//
+#define CASCADE_STEP 28
+
+static GList* get_arrangeable_windows(void)
+{
+    if (!wintc_wndmgmt_screen_get_windows)
+    {
+        return NULL;
+    }
+
+    // Normal windows on this workspace that are showing - same as what XP
+    // would tile/cascade
+    //
+    GList* ret = NULL;
+    GList* all =
+        wintc_wndmgmt_screen_get_windows(
+            wintc_wndmgmt_screen_get_default()
+        );
+
+    for (GList* iter = all; iter; iter = iter->next)
+    {
+        WinTCWndMgmtWindow* wnd = iter->data;
+
+        if (
+            wintc_wndmgmt_window_is_minimized(wnd)    ||
+            wintc_wndmgmt_window_is_skip_tasklist(wnd) ||
+            (
+                wintc_wndmgmt_window_is_normal &&
+                !wintc_wndmgmt_window_is_normal(wnd)
+            ) ||
+            (
+                wintc_wndmgmt_window_is_on_active_workspace &&
+                !wintc_wndmgmt_window_is_on_active_workspace(wnd)
+            )
+        )
+        {
+            continue;
+        }
+
+        ret = g_list_prepend(ret, wnd);
+    }
+
+    return g_list_reverse(ret);
+}
+
+static void action_wm_arrange(
+    GSimpleAction* action,
+    WINTC_UNUSED(GVariant* parameter),
+    gpointer user_data
+)
+{
+    if (!wintc_wndmgmt_window_set_geometry)
+    {
+        g_message("%s", "taskband: can't arrange windows, not supported");
+        return;
+    }
+
+    GtkWidget*   taskband = GTK_WIDGET(user_data);
+    const gchar* name     = g_action_get_name(G_ACTION(action));
+    GList*       windows  = get_arrangeable_windows();
+    guint        n        = g_list_length(windows);
+
+    if (!n)
+    {
+        return;
+    }
+
+    // Work in the work area of the monitor the taskband is on (excludes the
+    // taskband itself)
+    //
+    GdkRectangle area;
+    GdkMonitor*  monitor  =
+        gdk_display_get_monitor_at_window(
+            gtk_widget_get_display(taskband),
+            gtk_widget_get_window(taskband)
+        );
+
+    gdk_monitor_get_workarea(monitor, &area);
+
+    guint i = 0;
+
+    if (g_strcmp0(name, "wm-cascade") == 0)
+    {
+        gint width  = area.width  * 2 / 3;
+        gint height = area.height * 2 / 3;
+        gint steps  =
+            MAX(
+                MIN(
+                    (area.width  - width)  / CASCADE_STEP,
+                    (area.height - height) / CASCADE_STEP
+                ),
+                1
+            );
+
+        // Stacking order is bottom to top, so the topmost window ends up at
+        // the front of the cascade
+        //
+        for (GList* iter = windows; iter; iter = iter->next, i++)
+        {
+            gint offset = (i % steps) * CASCADE_STEP;
+
+            wintc_wndmgmt_window_unmaximize(iter->data);
+            wintc_wndmgmt_window_set_geometry(
+                iter->data,
+                area.x + offset,
+                area.y + offset,
+                width,
+                height
+            );
+        }
+    }
+    else
+    {
+        // Horizontal: windows stacked top to bottom (wide), vertical: side by
+        // side (tall) - in a grid once there are too many
+        //
+        gboolean horz  = g_strcmp0(name, "wm-tilehorz") == 0;
+        guint    major = MAX((guint) floor(sqrt(n)), 1);
+        guint    minor = (n + major - 1) / major;
+        guint    cols  = horz ? major : minor;
+        guint    rows  = horz ? minor : major;
+        gint     cell_w = area.width  / cols;
+        gint     cell_h = area.height / rows;
+
+        for (GList* iter = windows; iter; iter = iter->next, i++)
+        {
+            guint col = horz ? i / rows : i % cols;
+            guint row = horz ? i % rows : i / cols;
+
+            wintc_wndmgmt_window_unmaximize(iter->data);
+            wintc_wndmgmt_window_set_geometry(
+                iter->data,
+                area.x + (gint) col * cell_w,
+                area.y + (gint) row * cell_h,
+                cell_w,
+                cell_h
+            );
+        }
+    }
+
+    g_list_free(windows);
+}
+
+static void action_wm_showdesk(
+    WINTC_UNUSED(GSimpleAction* action),
+    WINTC_UNUSED(GVariant* parameter),
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    if (!wintc_wndmgmt_screen_toggle_show_desktop)
+    {
+        g_message("%s", "taskband: can't show the desktop, not supported");
+        return;
+    }
+
+    wintc_wndmgmt_screen_toggle_show_desktop(
+        wintc_wndmgmt_screen_get_default()
+    );
+}
+
+static void action_taskmgr(
+    WINTC_UNUSED(GSimpleAction* action),
+    WINTC_UNUSED(GVariant* parameter),
+    gpointer user_data
+)
+{
+    GError* error = NULL;
+
+    if (!wintc_launch_command("taskmgr", &error))
+    {
+        wintc_display_error_and_clear(&error, GTK_WINDOW(user_data));
+    }
 }

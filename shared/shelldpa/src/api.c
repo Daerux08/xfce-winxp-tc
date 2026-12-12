@@ -63,6 +63,26 @@ void (*wintc_wndmgmt_window_unminimize) (
     guint64             timestamp
 ) = NULL;
 
+GList* (*wintc_wndmgmt_screen_get_windows) (
+    WinTCWndMgmtScreen* screen
+) = NULL;
+void (*wintc_wndmgmt_screen_toggle_show_desktop) (
+    WinTCWndMgmtScreen* screen
+) = NULL;
+gboolean (*wintc_wndmgmt_window_is_on_active_workspace) (
+    WinTCWndMgmtWindow* window
+) = NULL;
+gboolean (*wintc_wndmgmt_window_is_normal) (
+    WinTCWndMgmtWindow* window
+) = NULL;
+void (*wintc_wndmgmt_window_set_geometry) (
+    WinTCWndMgmtWindow* window,
+    gint                x,
+    gint                y,
+    gint                width,
+    gint                height
+) = NULL;
+
 //
 // FORWARD DECLARATIONS
 //
