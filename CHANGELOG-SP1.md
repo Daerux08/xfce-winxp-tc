@@ -1,7 +1,18 @@
 # Service Pack 1 changelog
 
 Changes on the `Service-Pack-1` branch that are not in `master`, newest
-first. Each entry names the commit that made the change.
+first. Each entry names the commit that made the change (by its ID, or for
+newer entries, by a heading matching the commit title).
+
+## Recycle Bin: make Empty the Recycle Bin work
+
+- "Empty the Recycle Bin" in the Explorer task pane works; it failed with
+  "Sorry! Operation not implemented: 100". It runs the same code as the
+  right click "Empty Recycle Bin", and does nothing if the bin is empty.
+- Items trashed on other drives (named like
+  `\mnt\Drive\.Trash-1000\files\Some%20Name`) and items with `%` in their
+  names can be deleted: their trash URI is now escaped properly. Emptying
+  failed on them with "No such file or directory".
 
 ## Taskband: drag task buttons to reorder them (`80d75dcf`)
 
