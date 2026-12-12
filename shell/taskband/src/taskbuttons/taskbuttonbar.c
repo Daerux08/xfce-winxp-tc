@@ -550,13 +550,6 @@ static gboolean on_button_motion_notify_event(
         return FALSE;
     }
 
-    // Locked taskbar - buttons stay where they are
-    //
-    if (!(taskbutton_bar->dragging) && wintc_taskband_is_locked())
-    {
-        return FALSE;
-    }
-
     if (!(taskbutton_bar->dragging))
     {
         if (

@@ -4,15 +4,21 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: task buttons can be reordered while the taskbar is locked
+
+- Locking the taskbar no longer stops task buttons being dragged to reorder
+  them; it only fixes Quick Launch and hides the grips.
+
 ## Taskband: make Lock the Taskbar work
 
 - **Lock the Taskbar** in the taskbar's right-click menu works, with a tick
   when locked. The taskbar starts locked, like XP, and the choice is saved
   in `~/.config/wintc/taskband/taskband.json` (`{ "locked": true }`).
-- Locked: task buttons and Quick Launch buttons can't be dragged to
-  rearrange them. Adding and removing Quick Launch shortcuts still works.
+- Locked: Quick Launch buttons can't be dragged to rearrange them. Adding
+  and removing Quick Launch shortcuts still works. Task buttons can always be
+  dragged to reorder them, locked or not (like Windows 7 and later).
 - Unlocked: XP-style dotted grips appear at the start of Quick Launch and of
-  the task buttons, and the buttons can be dragged around.
+  the task buttons, and Quick Launch buttons can be dragged around.
 - Letting go of the mouse somewhere other than the task button you pressed
   no longer counts as a click on it (before, it would switch to that
   window).
