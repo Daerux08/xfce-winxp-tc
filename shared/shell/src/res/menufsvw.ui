@@ -3,12 +3,11 @@
   <menu id="menu">
     <section>
       <item>
-        <attribute name="action">control.view-op</attribute>
+        <attribute name="action">control.open</attribute>
         <attribute name="label">Open</attribute>
-        <attribute name="target" type="i">1</attribute>
       </item>
       <item>
-        <attribute name="action">control.no-op</attribute>
+        <attribute name="action">control.open</attribute>
         <attribute name="label">Explore</attribute>
       </item>
       <item>
@@ -30,26 +29,27 @@
     </section>
     <section>
       <item>
-        <attribute name="action">control.no-op</attribute>
+        <attribute name="action">control.copymove</attribute>
         <attribute name="label">Cut</attribute>
+        <attribute name="target" type="b">true</attribute>
       </item>
       <item>
-        <attribute name="action">control.no-op</attribute>
+        <attribute name="action">control.copymove</attribute>
         <attribute name="label">Copy</attribute>
+        <attribute name="target" type="b">false</attribute>
       </item>
     </section>
     <section>
       <item>
-        <attribute name="action">control.no-op</attribute>
+        <attribute name="action">control.create-shortcut</attribute>
         <attribute name="label">Create Shortcut</attribute>
       </item>
       <item>
-        <attribute name="action">control.view-op</attribute>
+        <attribute name="action">control.delete</attribute>
         <attribute name="label">Delete</attribute>
-        <attribute name="target" type="i">9</attribute>
       </item>
       <item>
-        <attribute name="action">control.no-op</attribute>
+        <attribute name="action">control.rename</attribute>
         <attribute name="label">Rename</attribute>
       </item>
     </section>

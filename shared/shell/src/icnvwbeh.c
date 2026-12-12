@@ -1107,10 +1107,16 @@ static void on_icon_view_drag_data_received(
             )
         )
         {
+            // Copy when Ctrl is held, or when the source doesn't allow a
+            // move (eg. an app dragged out of search, which must stay put)
+            //
+            gboolean want_copy =
+                (mask & GDK_CONTROL_MASK) ||
+                !(gdk_drag_context_get_actions(context) & GDK_ACTION_MOVE);
+
             gdk_drag_status(
                 context,
-                mask & GDK_CONTROL_MASK ?
-                    GDK_ACTION_COPY : GDK_ACTION_MOVE,
+                want_copy ? GDK_ACTION_COPY : GDK_ACTION_MOVE,
                 time
             );
         }

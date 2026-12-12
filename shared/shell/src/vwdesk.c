@@ -6,6 +6,7 @@
 #include <wintc/shlang.h>
 
 #include "../public/actions.h"
+#include "../public/fsop.h"
 #include "../public/newmenu.h"
 #include "../public/vwdesk.h"
 
@@ -178,6 +179,14 @@ static GHashTable* S_DESKTOP_ORDER = NULL;
 // FIXME: LAZY AGAIN! Use shlang!!!!!! Temporary as well cos the user can
 //        toggle which items are present
 //
+static gboolean wintc_sh_view_desktop_is_recycle_bin(
+    const WinTCShextViewItem* item
+);
+static void on_trash_operation_done(
+    WinTCShFSOperation* self,
+    gpointer            user_data
+);
+
 static WinTCShextViewItem S_DESKTOP_ITEMS[] = {
     {
         "My Documents",
@@ -648,9 +657,32 @@ static gboolean wintc_sh_view_desktop_drop_execute(
            wintc_sh_view_desktop_get_view_item(view_desk, item_hash);
     }
 
-    if (item)
+    if (item && wintc_sh_view_desktop_is_recycle_bin(item))
     {
-        // FIXME: Forward to views like Recycle Bin
+        // Same as Delete - send the dropped items to the trash
+        //
+        GList*              sources = wintc_list_new_from_const_strv(uris);
+        WinTCShFSOperation* op      =
+            wintc_sh_fs_operation_new(
+                sources,
+                NULL,
+                WINTC_SH_FS_OPERATION_TRASH
+            );
+
+        g_signal_connect(
+            op,
+            "done",
+            G_CALLBACK(on_trash_operation_done),
+            sources
+        );
+
+        wintc_sh_fs_operation_do(op, wnd);
+
+        return TRUE;
+    }
+    else if (item)
+    {
+        // FIXME: Forward to the other special items (My Documents etc.)
         //
         g_set_error(
             error,
@@ -697,9 +729,11 @@ static gboolean wintc_sh_view_desktop_drop_test(
 
     if (item)
     {
-        // FIXME: Forward to views like Recycle Bin
+        // Dropping on the Recycle Bin sends things to the trash
         //
-        return FALSE;
+        // FIXME: Forward to the other special items (My Documents etc.)
+        //
+        return wintc_sh_view_desktop_is_recycle_bin(item);
     }
     else
     {
@@ -1013,12 +1047,28 @@ static void wintc_sh_view_desktop_update_actions(
         g_hash_table_lookup(view_desk->map_actions_to_targets, actions);
 
     // We give the backing view a copy of the list for it to take ownership
-    // of
+    // of - only the real files and folders, it doesn't know about the special
+    // items (My Computer, Recycle Bin...) and would choke on them
     //
+    GList* fs_items = NULL;
+
+    for (GList* iter = items; iter; iter = iter->next)
+    {
+        if (
+            !wintc_sh_view_desktop_get_view_item(
+                view_desk,
+                GPOINTER_TO_UINT(iter->data)
+            )
+        )
+        {
+            fs_items = g_list_prepend(fs_items, iter->data);
+        }
+    }
+
     wintc_ishext_view_update_actions(
         view_desk->view_user_desktop,
         actions,
-        g_list_copy(items)
+        g_list_reverse(fs_items)
     );
 
     WINTC_SH_UPDATE_VW_ACTIONS_GROUP(ctx, items);
@@ -1217,4 +1267,20 @@ static void on_view_user_desktop_refreshing(
     wintc_sh_view_desktop_real_refresh_items(
         WINTC_SH_VIEW_DESKTOP(user_data)
     );
+}
+
+static gboolean wintc_sh_view_desktop_is_recycle_bin(
+    const WinTCShextViewItem* item
+)
+{
+    return item == &(S_DESKTOP_ITEMS[3]);
+}
+
+static void on_trash_operation_done(
+    WinTCShFSOperation* self,
+    gpointer            user_data
+)
+{
+    g_list_free_full((GList*) user_data, g_free);
+    g_object_unref(self);
 }

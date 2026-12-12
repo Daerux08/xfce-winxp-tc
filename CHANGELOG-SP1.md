@@ -4,6 +4,32 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Desktop and Explorer: working folder menu, Delete key, drop on Recycle Bin
+
+- **Folder right click menu**: Open, Explore, Cut, Copy, Create Shortcut,
+  Delete and Rename work; they were all greyed out (they pointed at actions
+  that did not exist). Search, Sharing and Security, Send To and Properties
+  are still greyed out (not implemented yet).
+- **File right click menu**: Create Shortcut works, and Rename is added.
+- **Open / Explore on a folder** opens it in Explorer, like double clicking
+  it, instead of handing it to the system's default file manager.
+- **Rename**: asks for the new name in a dialog, with the name selected up to
+  the extension, like Windows.
+- **Create Shortcut**: makes a "Shortcut to X" next to the item (a symbolic
+  link), or "Shortcut (2) to X" and so on if that name is taken.
+- **Keyboard**: Delete sends the selected items to the Recycle Bin, F2 renames
+  the selected item. Delete did nothing before.
+- **Desktop Recycle Bin icon** accepts drops: dropped files and folders go to
+  the Recycle Bin. Before, the drop was refused and the dragged icon was just
+  moved next to it.
+- **Special desktop items**: My Computer, Recycle Bin etc. in a selection are
+  no longer passed to the file actions (Delete, Cut...), which only work on
+  real files and folders.
+- **Drops copy when the source does not allow moving**: dropping onto the
+  desktop or into a folder copies instead of moving when the dragged item can
+  only be copied (eg. an app dragged out of search), as well as when Ctrl is
+  held.
+
 ## Recycle Bin: make Empty the Recycle Bin work
 
 - "Empty the Recycle Bin" in the Explorer task pane works; it failed with

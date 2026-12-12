@@ -58,6 +58,11 @@ static gboolean on_list_view_button_press_event(
     GdkEventButton*   event,
     gpointer          user_data
 );
+static gboolean on_list_view_key_press_event(
+    GtkWidget*   self,
+    GdkEventKey* event,
+    gpointer     user_data
+);
 static void on_list_view_drag_begin(
     GtkWidget*      widget,
     GdkDragContext* context,
@@ -308,6 +313,12 @@ static void wintc_sh_list_view_behaviour_constructed(
         behaviour->list_view,
         "button-press-event",
         G_CALLBACK(on_list_view_button_press_event),
+        behaviour
+    );
+    g_signal_connect(
+        behaviour->list_view,
+        "key-press-event",
+        G_CALLBACK(on_list_view_key_press_event),
         behaviour
     );
     g_signal_connect(
@@ -1080,10 +1091,16 @@ static void on_list_view_drag_data_received(
             )
         )
         {
+            // Copy when Ctrl is held, or when the source doesn't allow a
+            // move (eg. an app dragged out of search, which must stay put)
+            //
+            gboolean want_copy =
+                (mask & GDK_CONTROL_MASK) ||
+                !(gdk_drag_context_get_actions(context) & GDK_ACTION_MOVE);
+
             gdk_drag_status(
                 context,
-                mask & GDK_CONTROL_MASK ?
-                    GDK_ACTION_COPY : GDK_ACTION_MOVE,
+                want_copy ? GDK_ACTION_COPY : GDK_ACTION_MOVE,
                 time
             );
         }
@@ -1329,4 +1346,66 @@ static void on_current_view_refreshing(
     wintc_ctl_list_view_reset_layout(
         WINTC_CTL_LIST_VIEW(behaviour->list_view)
     );
+}
+
+static gboolean on_list_view_key_press_event(
+    WINTC_UNUSED(GtkWidget* self),
+    GdkEventKey* event,
+    gpointer     user_data
+)
+{
+    WinTCShListViewBehaviour* behaviour =
+        WINTC_SH_LIST_VIEW_BEHAVIOUR(user_data);
+
+    // Keyboard shortcuts for the selected items, same as the context menu
+    //
+    const gchar* action_name = NULL;
+
+    switch (event->keyval)
+    {
+        case GDK_KEY_Delete:
+        case GDK_KEY_KP_Delete:
+            action_name = "delete";
+            break;
+
+        case GDK_KEY_F2:
+            action_name = "rename";
+            break;
+
+        default:
+            return GDK_EVENT_PROPAGATE;
+    }
+
+    if (!(behaviour->current_view) || !(behaviour->actions))
+    {
+        return GDK_EVENT_PROPAGATE;
+    }
+
+    GList* items =
+        wintc_sh_list_view_behaviour_get_selected_items(behaviour);
+
+    if (!items)
+    {
+        return GDK_EVENT_PROPAGATE;
+    }
+
+    // Point the actions at the selection (takes ownership of the list)
+    //
+    wintc_ishext_view_update_actions(
+        behaviour->current_view,
+        behaviour->actions,
+        items
+    );
+
+    if (
+        !g_action_group_has_action(behaviour->actions, action_name) ||
+        !g_action_group_get_action_enabled(behaviour->actions, action_name)
+    )
+    {
+        return GDK_EVENT_PROPAGATE;
+    }
+
+    g_action_group_activate_action(behaviour->actions, action_name, NULL);
+
+    return GDK_EVENT_STOP;
 }

@@ -1,5 +1,6 @@
 #include <gio/gio.h>
 #include <glib.h>
+#include <string.h>
 #include <wintc/comgtk.h>
 #include <wintc/exec.h>
 #include <wintc/shcommon.h>
@@ -202,6 +203,16 @@ static void action_paste(
     GVariant*      parameter,
     gpointer       user_data
 );
+static void action_rename(
+    GSimpleAction* action,
+    GVariant*      parameter,
+    gpointer       user_data
+);
+static void action_create_shortcut(
+    GSimpleAction* action,
+    GVariant*      parameter,
+    gpointer       user_data
+);
 
 static void on_file_monitor_changed(
     GFileMonitor*     self,
@@ -257,6 +268,20 @@ static GActionEntry S_FS_ACTIONS[] = {
     {
         .name           = "paste",
         .activate       = action_paste,
+        .parameter_type = NULL,
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "rename",
+        .activate       = action_rename,
+        .parameter_type = NULL,
+        .state          = NULL,
+        .change_state   = NULL
+    },
+    {
+        .name           = "create-shortcut",
+        .activate       = action_create_shortcut,
         .parameter_type = NULL,
         .state          = NULL,
         .change_state   = NULL
@@ -1609,6 +1634,13 @@ static void action_delete(
             ctx->targets
         );
 
+    // Nothing selected that we know about (eg. only special desktop items)
+    //
+    if (!list_targets)
+    {
+        return;
+    }
+
     op =
         wintc_sh_fs_operation_new(
             list_targets,
@@ -1677,6 +1709,27 @@ static void action_open(
 
         if (!item)
         {
+            continue;
+        }
+
+        // Folders open in Explorer, like double clicking them does -
+        // without a navigation callback real_activate_item() would hand them
+        // to whatever the system default file manager is
+        //
+        if (!(item->is_leaf))
+        {
+            GError* error   = NULL;
+            gchar*  quoted  = g_shell_quote((const gchar*) iter->data);
+            gchar*  cmdline = g_strdup_printf("explorer %s", quoted);
+
+            if (!wintc_launch_command(cmdline, &error))
+            {
+                wintc_display_error_and_clear(&error, ctx->wnd);
+            }
+
+            g_free(cmdline);
+            g_free(quoted);
+
             continue;
         }
 
@@ -1859,4 +1912,157 @@ static void on_fs_operation_done(
 {
     g_list_foreach((GList*) user_data, (GFunc) wintc_free_cb, NULL);
     g_object_unref(self);
+}
+
+static void action_rename(
+    WINTC_UNUSED(GSimpleAction* action),
+    WINTC_UNUSED(GVariant* parameter),
+    gpointer user_data
+)
+{
+    WinTCShViewActions* ctx     = (WinTCShViewActions*) user_data;
+    WinTCShViewFS*      view_fs = WINTC_SH_VIEW_FS(ctx->view);
+
+    GList* list_targets =
+        wintc_sh_view_fs_convert_list_hashes(
+            view_fs,
+            ctx->targets
+        );
+
+    // Rename works on one item at a time
+    //
+    // (The list belongs to the actions context, only the paths are ours)
+    //
+    if (!list_targets || list_targets->next)
+    {
+        g_list_foreach(list_targets, (GFunc) wintc_free_cb, NULL);
+        return;
+    }
+
+    GFile* file     = g_file_new_for_path((const gchar*) list_targets->data);
+    gchar* old_name = g_file_get_basename(file);
+
+    // Ask for the new name
+    //
+    GtkWidget* dlg =
+        gtk_dialog_new_with_buttons(
+            "Rename",
+            ctx->wnd,
+            GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+            "_Cancel", GTK_RESPONSE_CANCEL,
+            "_OK",     GTK_RESPONSE_OK,
+            NULL
+        );
+    GtkWidget* box_content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    GtkWidget* label       = gtk_label_new("Type a new name:");
+    GtkWidget* entry       = gtk_entry_new();
+
+    gtk_container_set_border_width(GTK_CONTAINER(box_content), 8);
+    gtk_box_set_spacing(GTK_BOX(box_content), 6);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+
+    gtk_entry_set_text(GTK_ENTRY(entry), old_name);
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_entry_set_width_chars(GTK_ENTRY(entry), 40);
+    gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_OK);
+
+    gtk_box_pack_start(GTK_BOX(box_content), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box_content), entry, FALSE, FALSE, 0);
+    gtk_widget_show_all(dlg);
+
+    // Select the name without the extension, like Windows does
+    //
+    const gchar* dot = strrchr(old_name, '.');
+
+    gtk_editable_select_region(
+        GTK_EDITABLE(entry),
+        0,
+        dot && dot != old_name ?
+            (gint) g_utf8_pointer_to_offset(old_name, dot) : -1
+    );
+
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK)
+    {
+        const gchar* new_name = gtk_entry_get_text(GTK_ENTRY(entry));
+
+        if (*new_name && g_strcmp0(new_name, old_name) != 0)
+        {
+            GError* error   = NULL;
+            GFile*  renamed =
+                g_file_set_display_name(file, new_name, NULL, &error);
+
+            if (!renamed)
+            {
+                wintc_display_error_and_clear(&error, ctx->wnd);
+            }
+
+            g_clear_object(&renamed);
+        }
+    }
+
+    gtk_widget_destroy(dlg);
+
+    g_free(old_name);
+    g_object_unref(file);
+    g_list_foreach(list_targets, (GFunc) wintc_free_cb, NULL);
+}
+
+static void action_create_shortcut(
+    WINTC_UNUSED(GSimpleAction* action),
+    WINTC_UNUSED(GVariant* parameter),
+    gpointer user_data
+)
+{
+    WinTCShViewActions* ctx     = (WinTCShViewActions*) user_data;
+    WinTCShViewFS*      view_fs = WINTC_SH_VIEW_FS(ctx->view);
+
+    GList* list_targets =
+        wintc_sh_view_fs_convert_list_hashes(
+            view_fs,
+            ctx->targets
+        );
+
+    // Like XP, put a 'Shortcut to X' next to each item - a symlink here
+    //
+    for (GList* iter = list_targets; iter; iter = iter->next)
+    {
+        const gchar* target   = (const gchar*) iter->data;
+        gchar*       dir      = g_path_get_dirname(target);
+        gchar*       name     = g_path_get_basename(target);
+        gchar*       lnk_path = NULL;
+
+        for (gint i = 1; i < 100; i++)
+        {
+            gchar* lnk_name =
+                i == 1 ?
+                    g_strdup_printf("Shortcut to %s", name) :
+                    g_strdup_printf("Shortcut (%d) to %s", i, name);
+
+            g_free(lnk_path);
+            lnk_path = g_build_filename(dir, lnk_name, NULL);
+            g_free(lnk_name);
+
+            if (!g_file_test(lnk_path, G_FILE_TEST_EXISTS | G_FILE_TEST_IS_SYMLINK))
+            {
+                break;
+            }
+        }
+
+        GError* error = NULL;
+        GFile*  lnk   = g_file_new_for_path(lnk_path);
+
+        if (!g_file_make_symbolic_link(lnk, target, NULL, &error))
+        {
+            wintc_display_error_and_clear(&error, ctx->wnd);
+        }
+
+        g_object_unref(lnk);
+        g_free(lnk_path);
+        g_free(name);
+        g_free(dir);
+    }
+
+    // The list belongs to the actions context, only the paths are ours
+    //
+    g_list_foreach(list_targets, (GFunc) wintc_free_cb, NULL);
 }
