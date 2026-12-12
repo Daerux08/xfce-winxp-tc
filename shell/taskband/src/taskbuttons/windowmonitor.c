@@ -817,6 +817,19 @@ static gboolean on_window_button_button_release_event(
         return FALSE;
     }
 
+    // Let go somewhere else (eg. a drag on a locked taskbar) - not a click,
+    // same as a normal button
+    //
+    if (
+        event->x < 0 ||
+        event->y < 0 ||
+        event->x >= gtk_widget_get_allocated_width(self) ||
+        event->y >= gtk_widget_get_allocated_height(self)
+    )
+    {
+        return FALSE;
+    }
+
     switch (event->button) {
         case GDK_BUTTON_PRIMARY:
         {

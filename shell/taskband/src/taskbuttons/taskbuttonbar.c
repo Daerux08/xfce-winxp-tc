@@ -3,6 +3,7 @@
 #include <wintc/comgtk.h>
 
 #include "../taskband.h"
+#include "../intapi.h"
 #include "taskbuttonbar.h"
 #include "windowmonitor.h"
 
@@ -545,6 +546,13 @@ static gboolean on_button_motion_notify_event(
         taskbutton_bar->drag_button != self ||
         !(event->state & GDK_BUTTON1_MASK)
     )
+    {
+        return FALSE;
+    }
+
+    // Locked taskbar - buttons stay where they are
+    //
+    if (!(taskbutton_bar->dragging) && wintc_taskband_is_locked())
     {
         return FALSE;
     }

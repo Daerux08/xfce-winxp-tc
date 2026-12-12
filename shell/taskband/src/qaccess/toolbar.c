@@ -1130,6 +1130,14 @@ static gboolean on_qaccess_button_motion_notify_event(
         return GDK_EVENT_PROPAGATE;
     }
 
+    // Locked taskbar - buttons stay where they are (adding and removing
+    // shortcuts still works)
+    //
+    if (!(toolbar_qaccess->dragging) && wintc_taskband_is_locked())
+    {
+        return GDK_EVENT_PROPAGATE;
+    }
+
     if (!(toolbar_qaccess->dragging))
     {
         if (

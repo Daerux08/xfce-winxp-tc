@@ -1,4 +1,5 @@
 #include <gdk/gdk.h>
+#include <json-glib/json-glib.h>
 #include <math.h>
 #include <glib.h>
 #include <gtk/gtk.h>
@@ -135,6 +136,32 @@ static void action_taskmgr(
     GVariant*      parameter,
     gpointer       user_data
 );
+static void action_lock_toggle(
+    GSimpleAction* action,
+    GVariant*      parameter,
+    gpointer       user_data
+);
+static void wintc_taskband_window_add_grip(
+    WinTCTaskbandWindow* taskband
+);
+static void wintc_taskband_window_update_grips(
+    WinTCTaskbandWindow* taskband
+);
+static gboolean on_grip_draw(
+    GtkWidget* widget,
+    cairo_t*   cr,
+    gpointer   user_data
+);
+static gboolean load_locked_setting(void);
+static void save_locked_setting(
+    gboolean locked
+);
+
+#define WINTC_COMPONENT_TASKBAND "taskband"
+#define TASKBAND_SETTINGS_FILE   "taskband.json"
+#define GRIP_WIDTH               7
+
+static gboolean S_LOCKED = TRUE;
 
 static GActionEntry S_ACTIONS[] = {
     {
@@ -178,6 +205,13 @@ static GActionEntry S_ACTIONS[] = {
         .parameter_type = NULL,
         .state          = NULL,
         .change_state   = NULL
+    },
+    {
+        .name           = "lock-toggle",
+        .activate       = action_lock_toggle,
+        .parameter_type = NULL,
+        .state          = "true",
+        .change_state   = NULL
     }
 };
 
@@ -206,6 +240,8 @@ struct _WinTCTaskbandWindow
     WinTCShextUIController* uictl_notifarea;
     WinTCShextUIController* uictl_start;
     WinTCShextUIController* uictl_taskbuttons;
+
+    GSList* grips; // Shown between toolbars when the taskband is unlocked
 };
 
 //
@@ -339,6 +375,15 @@ static void wintc_taskband_window_init(
         self
     );
 
+    // Restore Lock the Taskbar
+    //
+    S_LOCKED = load_locked_setting();
+
+    g_action_change_state(
+        g_action_map_lookup_action(G_ACTION_MAP(self), "lock-toggle"),
+        g_variant_new_boolean(S_LOCKED)
+    );
+
     // Connect to map-event signal to spawn toolbars once the window opens
     //
     g_signal_connect(
@@ -386,6 +431,7 @@ static void wintc_taskband_window_dispose(
 
     g_clear_slist(&(taskband->toolbars), NULL);
 
+    g_clear_pointer(&(taskband->grips), g_slist_free); // Widgets owned by box
     g_clear_object(&(taskband->uictl_qaccess));
     g_clear_object(&(taskband->uictl_notifarea));
     g_clear_object(&(taskband->uictl_start));
@@ -955,6 +1001,8 @@ static gboolean on_window_map_event(
                 break;
 
             case WINTC_TASKBAND_TOOLBAR_QUICK_ACCESS:
+                wintc_taskband_window_add_grip(taskband);
+
                 taskband->uictl_qaccess =
                     wintc_shext_ui_controller_new_from_type(
                         WINTC_TYPE_TOOLBAR_QUICK_ACCESS,
@@ -984,6 +1032,8 @@ static gboolean on_window_map_event(
                 break;
 
             case WINTC_TASKBAND_TOOLBAR_BUTTONS:
+                wintc_taskband_window_add_grip(taskband);
+
                 taskband->uictl_taskbuttons =
                     wintc_shext_ui_controller_new_from_type(
                         WINTC_TYPE_TOOLBAR_TASK_BUTTONS,
@@ -1204,4 +1254,191 @@ static void action_taskmgr(
     {
         wintc_display_error_and_clear(&error, GTK_WINDOW(user_data));
     }
+}
+
+//
+// LOCK THE TASKBAR
+//
+gboolean wintc_taskband_is_locked(void)
+{
+    return S_LOCKED;
+}
+
+static void action_lock_toggle(
+    GSimpleAction* action,
+    WINTC_UNUSED(GVariant* parameter),
+    gpointer user_data
+)
+{
+    WinTCTaskbandWindow* taskband = WINTC_TASKBAND_WINDOW(user_data);
+
+    GVariant* state  = g_action_get_state(G_ACTION(action));
+    gboolean  locked = !g_variant_get_boolean(state);
+
+    g_variant_unref(state);
+
+    S_LOCKED = locked;
+
+    g_simple_action_set_state(action, g_variant_new_boolean(locked));
+
+    wintc_taskband_window_update_grips(taskband);
+    save_locked_setting(locked);
+}
+
+static void wintc_taskband_window_add_grip(
+    WinTCTaskbandWindow* taskband
+)
+{
+    // XP shows a dotted grip at the start of each toolbar when the taskbar is
+    // unlocked
+    //
+    GtkWidget* grip = gtk_drawing_area_new();
+
+    gtk_widget_set_size_request(grip, GRIP_WIDTH, -1);
+    gtk_widget_set_no_show_all(grip, TRUE);
+    wintc_widget_add_style_class(grip, "wintc-taskband-grip");
+
+    g_signal_connect(grip, "draw", G_CALLBACK(on_grip_draw), NULL);
+
+    gtk_box_pack_start(GTK_BOX(taskband->main_box), grip, FALSE, FALSE, 0);
+
+    taskband->grips = g_slist_append(taskband->grips, grip);
+
+    gtk_widget_set_visible(grip, !S_LOCKED);
+}
+
+static void wintc_taskband_window_update_grips(
+    WinTCTaskbandWindow* taskband
+)
+{
+    for (GSList* iter = taskband->grips; iter; iter = iter->next)
+    {
+        gtk_widget_set_visible(GTK_WIDGET(iter->data), !S_LOCKED);
+    }
+}
+
+static gboolean on_grip_draw(
+    GtkWidget* widget,
+    cairo_t*   cr,
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    // A column of embossed dots, light below/right of dark
+    //
+    gint height = gtk_widget_get_allocated_height(widget);
+
+    for (gint y = 4; y + 2 < height - 3; y += 4)
+    {
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.6);
+        cairo_rectangle(cr, 3, y + 1, 2, 2);
+        cairo_fill(cr);
+
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.35);
+        cairo_rectangle(cr, 2, y, 2, 2);
+        cairo_fill(cr);
+    }
+
+    return FALSE;
+}
+
+static gboolean load_locked_setting(void)
+{
+    // { "locked": true } - locked unless the file says otherwise, like XP
+    //
+    gboolean    locked = TRUE;
+    gchar*      path   =
+        wintc_profile_get_path(
+            WINTC_COMPONENT_TASKBAND,
+            TASKBAND_SETTINGS_FILE
+        );
+    JsonParser* parser = json_parser_new();
+
+    if (
+        g_file_test(path, G_FILE_TEST_EXISTS) &&
+        json_parser_load_from_file(parser, path, NULL)
+    )
+    {
+        JsonNode* root = json_parser_get_root(parser);
+
+        if (root && JSON_NODE_HOLDS_OBJECT(root))
+        {
+            JsonObject* obj = json_node_get_object(root);
+
+            if (json_object_has_member(obj, "locked"))
+            {
+                JsonNode* node = json_object_get_member(obj, "locked");
+
+                if (
+                    JSON_NODE_HOLDS_VALUE(node) &&
+                    json_node_get_value_type(node) == G_TYPE_BOOLEAN
+                )
+                {
+                    locked = json_node_get_boolean(node);
+                }
+            }
+        }
+    }
+
+    g_object_unref(parser);
+    g_free(path);
+
+    return locked;
+}
+
+static void save_locked_setting(
+    gboolean locked
+)
+{
+    GError* error = NULL;
+
+    if (!wintc_profile_ensure_exists(WINTC_COMPONENT_TASKBAND, &error))
+    {
+        wintc_log_error_and_clear(&error);
+        return;
+    }
+
+    // Keep anything else that might be in the file
+    //
+    gchar*      path   =
+        wintc_profile_get_path(
+            WINTC_COMPONENT_TASKBAND,
+            TASKBAND_SETTINGS_FILE
+        );
+    JsonParser* parser = json_parser_new();
+    JsonNode*   root   = NULL;
+
+    if (
+        g_file_test(path, G_FILE_TEST_EXISTS) &&
+        json_parser_load_from_file(parser, path, NULL) &&
+        json_parser_get_root(parser) &&
+        JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser))
+    )
+    {
+        root = json_node_copy(json_parser_get_root(parser));
+    }
+    else
+    {
+        root = json_node_init_object(json_node_alloc(), json_object_new());
+    }
+
+    json_object_set_boolean_member(
+        json_node_get_object(root),
+        "locked",
+        locked
+    );
+
+    JsonGenerator* generator = json_generator_new();
+
+    json_generator_set_root(generator, root);
+    json_generator_set_pretty(generator, TRUE);
+
+    if (!json_generator_to_file(generator, path, &error))
+    {
+        wintc_log_error_and_clear(&error);
+    }
+
+    g_object_unref(generator);
+    json_node_unref(root);
+    g_object_unref(parser);
+    g_free(path);
 }
