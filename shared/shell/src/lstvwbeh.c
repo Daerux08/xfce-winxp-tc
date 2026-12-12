@@ -187,6 +187,11 @@ struct _WinTCShListViewBehaviour
     gulong sigid_items_removed;
     gulong sigid_refreshing;
 
+    // Lay the icons out in sorted order once the view's initial items have
+    // all arrived (they're placed in the order they arrive until then)
+    //
+    gboolean pending_layout;
+
     // Misc. stuff for actions
     //
     WinTCShFSClipboard* fs_clipboard;
@@ -691,6 +696,7 @@ static void wintc_sh_list_view_behaviour_update_view(
     }
 
     behaviour->current_view = g_object_ref(new_view);
+    behaviour->pending_layout = TRUE;
 
     behaviour->sigid_items_added =
         g_signal_connect_object(
@@ -1298,6 +1304,21 @@ static void on_current_view_items_added(
             (WinTCShextViewItem*) iter->data
         );
     }
+
+    // Initial load finished - arrange everything in sorted order (before the
+    // widget is realized, realizing takes care of that instead)
+    //
+    if (update->done && behaviour->pending_layout)
+    {
+        behaviour->pending_layout = FALSE;
+
+        if (gtk_widget_get_realized(behaviour->list_view))
+        {
+            wintc_ctl_list_view_reset_layout(
+                WINTC_CTL_LIST_VIEW(behaviour->list_view)
+            );
+        }
+    }
 }
 
 static void on_current_view_items_removed(
@@ -1346,6 +1367,8 @@ static void on_current_view_refreshing(
     wintc_ctl_list_view_reset_layout(
         WINTC_CTL_LIST_VIEW(behaviour->list_view)
     );
+
+    behaviour->pending_layout = TRUE;
 }
 
 static gboolean on_list_view_key_press_event(

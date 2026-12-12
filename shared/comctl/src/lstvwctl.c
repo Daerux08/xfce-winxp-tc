@@ -2760,10 +2760,19 @@ static void on_list_view_realize(
 
     // Iterate over icons and check for any that need their position realized
     //
-    for (GList* iter = list_view->list_icons; iter; iter = iter->next)
+    // Go by the order of the model (the sequence), not the order the icons
+    // happened to be added in - otherwise the layout depends on which items
+    // arrived first (eg. the desktop's special items came out shuffled)
+    //
+    GSequenceIter* iter_seq = g_sequence_get_begin_iter(list_view->seq_icons);
+
+    for (
+        ;
+        !g_sequence_iter_is_end(iter_seq);
+        iter_seq = g_sequence_iter_next(iter_seq)
+    )
     {
-        WinTCCtlListViewIcon* large_icon =
-            (WinTCCtlListViewIcon*) iter->data;
+        WinTCCtlListViewIcon* large_icon = g_sequence_get(iter_seq);
 
         if (large_icon->realize_idx < 0)
         {
@@ -2777,7 +2786,7 @@ static void on_list_view_realize(
 
         wintc_ctl_list_view_get_next_icon_pos_for_cell(
             list_view,
-            large_icon->realize_idx,
+            g_sequence_iter_get_position(iter_seq),
             &new_x,
             &new_y
         );

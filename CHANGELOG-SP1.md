@@ -4,6 +4,16 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Desktop: icons keep a stable order
+
+- Desktop icons no longer come back in a different order every time the
+  desktop starts. They are always laid out as My Documents, My Computer,
+  My Network Places, Recycle Bin, then folders and files A to Z.
+- Cause: the icons were sorted correctly in the list, but placed on screen in
+  the order they happened to arrive, which changed between runs (My Network
+  Places gets a random ID each start).
+- Folder views in Explorer use the same code; their order is unchanged.
+
 ## Search: file results, right-click menu, drag results to the desktop
 
 - Win+S also searches your home folder for files and folders by name. It
