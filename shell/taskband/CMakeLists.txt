@@ -32,6 +32,7 @@ wintc_resolve_library(garcon-gtk3-1     GARCON_GTK3    PRIVATE)
 wintc_resolve_library(gdk-pixbuf-2.0    GDK_PIXBUF     PRIVATE)
 wintc_resolve_library(glib-2.0          GLIB           PRIVATE)
 wintc_resolve_library(gtk+-3.0          GTK3           PRIVATE)
+wintc_resolve_library(json-glib-1.0     JSON_GLIB      PRIVATE)
 wintc_resolve_library(upower-glib       UPOWER_GLIB    PRIVATE)
 wintc_resolve_library(wintc-comctl      WINTC_COMCTL   PRIVATE)
 wintc_resolve_library(wintc-comgtk      WINTC_COMGTK   PRIVATE)
@@ -133,6 +134,7 @@ target_include_directories(
     PRIVATE ${GDK_PIXBUF_INCLUDE_DIRS}
     PRIVATE ${GLIB_INCLUDE_DIRS}
     PRIVATE ${GTK3_INCLUDE_DIRS}
+    PRIVATE ${JSON_GLIB_INCLUDE_DIRS}
     PRIVATE ${UPOWER_GLIB_INCLUDE_DIRS}
     PRIVATE ${WINTC_COMCTL_INCLUDE_DIRS}
     PRIVATE ${WINTC_COMGTK_INCLUDE_DIRS}
@@ -155,6 +157,7 @@ target_link_directories(
     PRIVATE ${GDK_PIXBUF_LIBRARY_DIRS}
     PRIVATE ${GLIB_LIBRARY_DIRS}
     PRIVATE ${GTK3_LIBRARY_DIRS}
+    PRIVATE ${JSON_GLIB_LIBRARY_DIRS}
     PRIVATE ${UPOWER_GLIB_LIBRARY_DIRS}
     PRIVATE ${WINTC_COMCTL_LIBRARY_DIRS}
     PRIVATE ${WINTC_COMGTK_LIBRARY_DIRS}
@@ -178,6 +181,7 @@ target_link_libraries(
     PRIVATE ${GDK_PIXBUF_LIBRARIES}
     PRIVATE ${GLIB_LIBRARIES}
     PRIVATE ${GTK3_LIBRARIES}
+    PRIVATE ${JSON_GLIB_LIBRARIES}
     PRIVATE ${UPOWER_GLIB_LIBRARIES}
     PRIVATE ${WINTC_COMCTL_LIBRARIES}
     PRIVATE ${WINTC_COMGTK_LIBRARIES}

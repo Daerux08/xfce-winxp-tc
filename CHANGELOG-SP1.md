@@ -4,6 +4,28 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: add shortcuts to Quick Launch by drag and drop, remember their order
+
+- Drop programs, files or folders onto the Quick Launch area (right of the
+  Start button) to add a shortcut. Launchers (`.desktop` files) are copied
+  into `~/.config/wintc/quick-launch`; anything else gets a link to the
+  original. The new button goes where it was dropped. Names already taken get
+  " (2)", " (3)" and so on.
+- Drag Quick Launch buttons left or right to reorder them; letting go after a
+  drag does not launch the program.
+- Right-click a Quick Launch button for **Open** and **Remove from Quick
+  Launch** (removes only the shortcut, not the original).
+- The button order is saved in `~/.config/wintc/taskband/quick-launch.json`
+  (`{ "order": [ file names ] }`) and restored on start. New files go on the
+  end, in alphabetical order; files that are gone are dropped from the list.
+- Folders (and links to folders) in the Quick Launch folder now get buttons
+  too; before, only regular files did.
+- Renames and moves into or out of the Quick Launch folder are now noticed.
+- The Quick Launch area keeps a small width when empty, so there is somewhere
+  to drop the first shortcut.
+- New dependency: json-glib (added to the taskband deps and every distro's
+  dependency map).
+
 ## Taskband: make the taskbar context menu work
 
 - **Cascade Windows**, **Tile Windows Horizontally** and **Tile Windows

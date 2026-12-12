@@ -6,6 +6,7 @@ bt,rt:garcon-gtk3
 bt,rt:gdk-pixbuf2
 bt,rt:glib2
 bt,rt:gtk3
+bt,rt:json-glib
 bt,rt:networkmanager
 rt:polkit
 bt,rt:upower-glib

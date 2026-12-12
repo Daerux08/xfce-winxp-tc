@@ -29,6 +29,8 @@ gtk4-->bt-->gtk4-devel
 gtk4-->rt-->gtk4
 gvfs-->bt-->NULL
 gvfs-->rt-->gvfs
+json-glib-->bt-->json-glib-devel
+json-glib-->rt-->json-glib
 lightdm-->bt-->lightdm-gobject-devel
 lightdm-->rt-->lightdm-gobject
 msgfmt-->bt,rt-->gettext
