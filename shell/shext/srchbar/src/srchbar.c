@@ -3,12 +3,16 @@
 #include <gio/gdesktopappinfo.h>
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <json-glib/json-glib.h>
+#include <string.h>
 #include <wintc/comgtk.h>
+#include <wintc/exec.h>
 #include <wintc/shelldpa.h>
 #include <wintc/shellext.h>
 #include <wintc/shlang.h>
 
 #include "apps.h"
+#include "files.h"
 #include "srchbar.h"
 
 //
@@ -16,6 +20,20 @@
 //
 #define MAX_RESULTS_APPS     8
 #define MAX_RESULTS_SETTINGS 6
+#define MAX_RESULTS_FILES    8
+
+// Files are searched once the search has been going for a few seconds (the
+// app results are instant), then again shortly after each change
+//
+#define FILE_SEARCH_DELAY_MS    3000
+#define FILE_SEARCH_DEBOUNCE_MS 300
+
+// Where pins go - must match the taskband's Quick Launch toolbar and Start
+// menu
+//
+#define WINTC_COMPONENT_QUICK_ACCESS "quick-launch"
+#define WINTC_COMPONENT_TASKBAND     "taskband"
+#define START_PINS_FILENAME          "start-pinned.json"
 
 #define ICON_SIZE_BEST_MATCH 32
 #define ICON_SIZE_RESULT     24
@@ -27,14 +45,27 @@
 
 #define KEY_ROW_APP_INFO "srchbar-app-info"
 #define KEY_ROW_SECTION  "srchbar-section"
+#define KEY_ROW_FILE     "srchbar-file-path"
+#define KEY_MENU_ROW     "srchbar-menu-row"
 
 // FIXME: These strings should be translated (see the plan, step 6)
 //
 #define STR_SECTION_BEST     "Best match"
 #define STR_SECTION_APPS     "Apps"
 #define STR_SECTION_SETTINGS "Settings"
+#define STR_SECTION_FILES    "Files"
 #define STR_KIND_APP         "App"
 #define STR_KIND_SETTING     "Settings"
+
+//
+// STATIC DATA
+//
+// Results can be dragged out as the app's .desktop file, eg. onto the desktop
+// to make a shortcut - copy only, the original must stay where it is
+//
+static GtkTargetEntry S_DRAG_SOURCES[] = {
+    { "text/uri-list", 0, 0 }
+};
 
 //
 // FORWARD DECLARATIONS
@@ -66,6 +97,92 @@ static void wintc_toolbar_search_move_selection(
 static void wintc_toolbar_search_launch_row(
     WinTCToolbarSearch* ctl_srch,
     GtkListBoxRow*      row
+);
+
+static void wintc_toolbar_search_add_file_result(
+    WinTCToolbarSearch* ctl_srch,
+    const gchar*        path
+);
+static void wintc_toolbar_search_reset_file_search(
+    WinTCToolbarSearch* ctl_srch
+);
+static void wintc_toolbar_search_start_file_search(
+    WinTCToolbarSearch* ctl_srch
+);
+static void wintc_toolbar_search_show_row_menu(
+    WinTCToolbarSearch* ctl_srch,
+    GtkListBoxRow*      row,
+    GdkEvent*           event
+);
+
+static gchar* get_row_target_path(
+    GtkListBoxRow* row
+);
+static gchar* get_quick_launch_path_for(
+    const gchar* target
+);
+static gboolean is_pinned_to_quick_launch(
+    const gchar* target
+);
+static GPtrArray* load_start_pins(void);
+static void save_start_pins(
+    GPtrArray* pins
+);
+static gint find_start_pin(
+    GPtrArray*   pins,
+    const gchar* target
+);
+static gchar* make_unique_path(
+    const gchar* dir,
+    const gchar* name
+);
+
+static gboolean cb_file_search_delay(
+    gpointer user_data
+);
+static void on_file_search_done(
+    GObject*      source_object,
+    GAsyncResult* result,
+    gpointer      user_data
+);
+static gboolean on_row_button_press_event(
+    GtkWidget*      self,
+    GdkEventButton* event,
+    gpointer        user_data
+);
+static void on_menu_open_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+);
+static void on_menu_open_location_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+);
+static void on_menu_pin_quick_launch_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+);
+static void on_menu_pin_start_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+);
+static void on_menu_desktop_shortcut_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+);
+static void on_row_menu_deactivate(
+    GtkMenuShell* self,
+    gpointer      user_data
+);
+static gboolean cb_idle_destroy_menu(
+    gpointer user_data
+);
+static gboolean cb_check_popup_focus(
+    gpointer user_data
+);
+static void set_popup_focus_out_blocked(
+    WinTCToolbarSearch* ctl_srch,
+    gboolean            blocked
 );
 
 static void cb_list_box_header(
@@ -110,6 +227,22 @@ static void on_popup_hide(
     GtkWidget* self,
     gpointer   user_data
 );
+static void on_row_drag_begin(
+    GtkWidget*      self,
+    GdkDragContext* context,
+    gpointer        user_data
+);
+static void on_row_drag_data_get(
+    GtkWidget*        self,
+    GdkDragContext*   context,
+    GtkSelectionData* selection_data,
+    guint             info,
+    guint             time,
+    gpointer          user_data
+);
+static gboolean cb_idle_hide_popup(
+    gpointer user_data
+);
 
 //
 // GTK OOP CLASS/INSTANCE DEFINITIONS
@@ -134,6 +267,12 @@ struct _WinTCToolbarSearch
     GtkWidget* list_results;
     GtkWidget* scrolled_results;
     GtkWidget* stack_results;
+
+    // File search
+    //
+    GCancellable* file_cancel;
+    guint         file_timer_id;
+    gboolean      file_search_live; // Initial delay is over
 };
 
 //
@@ -341,6 +480,8 @@ static void wintc_toolbar_search_dispose(
 {
     WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(object);
 
+    wintc_toolbar_search_reset_file_search(ctl_srch);
+
     if (ctl_srch->action_toggle)
     {
         g_signal_handlers_disconnect_by_data(
@@ -440,6 +581,8 @@ static void wintc_toolbar_search_update_results(
 
     if (!(*query))
     {
+        wintc_toolbar_search_reset_file_search(ctl_srch);
+
         gtk_stack_set_visible_child_name(
             GTK_STACK(ctl_srch->stack_results),
             "hint"
@@ -447,6 +590,39 @@ static void wintc_toolbar_search_update_results(
 
         g_free(query);
         return;
+    }
+
+    // Files: wait for the initial delay, after that search again (shortly)
+    // after every change - stale results from an older query are dropped
+    //
+    if (ctl_srch->file_cancel)
+    {
+        g_cancellable_cancel(ctl_srch->file_cancel);
+        g_clear_object(&(ctl_srch->file_cancel));
+    }
+
+    if (ctl_srch->file_search_live)
+    {
+        if (ctl_srch->file_timer_id)
+        {
+            g_source_remove(ctl_srch->file_timer_id);
+        }
+
+        ctl_srch->file_timer_id =
+            g_timeout_add(
+                FILE_SEARCH_DEBOUNCE_MS,
+                cb_file_search_delay,
+                ctl_srch
+            );
+    }
+    else if (!(ctl_srch->file_timer_id))
+    {
+        ctl_srch->file_timer_id =
+            g_timeout_add(
+                FILE_SEARCH_DELAY_MS,
+                cb_file_search_delay,
+                ctl_srch
+            );
     }
 
     WinTCSrchAppResults results;
@@ -461,7 +637,7 @@ static void wintc_toolbar_search_update_results(
     if (!results.best_match)
     {
         gchar* msg =
-            g_strdup_printf("No results for \"%s\"", query);
+            g_strdup_printf("Searching for files matching \"%s\"...", query);
 
         gtk_label_set_text(GTK_LABEL(ctl_srch->label_no_results), msg);
 
@@ -620,10 +796,575 @@ static void wintc_toolbar_search_add_result(
         (gpointer) section
     );
 
-    gtk_container_add(GTK_CONTAINER(row), box);
+    // Allow dragging the result out, eg. onto the desktop to make a shortcut
+    //
+    // The row has no input window of its own, so presses go to the list box
+    // and never reach it - put the contents in an event box and drag that
+    //
+    GtkWidget* event_box = gtk_event_box_new();
+
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(event_box), FALSE);
+    gtk_container_add(GTK_CONTAINER(event_box), box);
+
+    if (g_desktop_app_info_get_filename(app_info))
+    {
+        gtk_drag_source_set(
+            event_box,
+            GDK_BUTTON1_MASK,
+            S_DRAG_SOURCES,
+            G_N_ELEMENTS(S_DRAG_SOURCES),
+            GDK_ACTION_COPY
+        );
+
+        if (icon)
+        {
+            gtk_drag_source_set_icon_gicon(event_box, icon);
+        }
+        else
+        {
+            gtk_drag_source_set_icon_name(
+                event_box,
+                "application-x-executable"
+            );
+        }
+
+        g_signal_connect(
+            event_box,
+            "drag-begin",
+            G_CALLBACK(on_row_drag_begin),
+            ctl_srch
+        );
+        g_signal_connect(
+            event_box,
+            "drag-data-get",
+            G_CALLBACK(on_row_drag_data_get),
+            row
+        );
+    }
+
+    g_signal_connect(
+        event_box,
+        "button-press-event",
+        G_CALLBACK(on_row_button_press_event),
+        ctl_srch
+    );
+
+    gtk_container_add(GTK_CONTAINER(row), event_box);
     gtk_widget_show_all(row);
 
     gtk_container_add(GTK_CONTAINER(ctl_srch->list_results), row);
+}
+
+static void wintc_toolbar_search_add_file_result(
+    WinTCToolbarSearch* ctl_srch,
+    const gchar*        path
+)
+{
+    GtkWidget* row = gtk_list_box_row_new();
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+
+    // Icon from the file type
+    //
+    GIcon* icon = NULL;
+
+    if (g_file_test(path, G_FILE_TEST_IS_DIR))
+    {
+        icon = g_themed_icon_new("folder");
+    }
+    else
+    {
+        gchar* content_type = g_content_type_guess(path, NULL, 0, NULL);
+
+        icon = g_content_type_get_icon(content_type);
+
+        g_free(content_type);
+    }
+
+    GtkWidget* image = gtk_image_new_from_gicon(icon, GTK_ICON_SIZE_BUTTON);
+
+    gtk_image_set_pixel_size(GTK_IMAGE(image), ICON_SIZE_RESULT);
+    gtk_box_pack_start(GTK_BOX(box), image, FALSE, FALSE, 0);
+
+    g_object_unref(icon);
+
+    // Name, then the folder it's in (shortened to ~ for the home folder)
+    //
+    gchar* basename = g_path_get_basename(path);
+    gchar* name     = g_filename_display_name(basename);
+    gchar* dirname  = g_path_get_dirname(path);
+    gchar* where    = g_filename_display_name(dirname);
+
+    if (g_str_has_prefix(where, g_get_home_dir()))
+    {
+        gchar* shortened =
+            g_strconcat("~", where + strlen(g_get_home_dir()), NULL);
+
+        g_free(where);
+        where = shortened;
+    }
+
+    GtkWidget* box_text    = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget* label_name  = gtk_label_new(name);
+    GtkWidget* label_where = gtk_label_new(where);
+
+    gtk_label_set_ellipsize(GTK_LABEL(label_name),  PANGO_ELLIPSIZE_END);
+    gtk_label_set_ellipsize(GTK_LABEL(label_where), PANGO_ELLIPSIZE_START);
+    gtk_label_set_xalign(GTK_LABEL(label_name),  0.0f);
+    gtk_label_set_xalign(GTK_LABEL(label_where), 0.0f);
+
+    wintc_widget_add_style_class(label_where, "wintc-srchbar-kind");
+
+    gtk_box_pack_start(GTK_BOX(box_text), label_name,  FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box_text), label_where, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box),      box_text,    TRUE,  TRUE,  0);
+
+    gtk_widget_set_tooltip_text(row, path);
+
+    g_free(basename);
+    g_free(name);
+    g_free(dirname);
+    g_free(where);
+
+    g_object_set_data_full(
+        G_OBJECT(row),
+        KEY_ROW_FILE,
+        g_strdup(path),
+        g_free
+    );
+    g_object_set_data(
+        G_OBJECT(row),
+        KEY_ROW_SECTION,
+        (gpointer) STR_SECTION_FILES
+    );
+
+    // Right-click menu (no dragging for files, a drop on the desktop would
+    // copy the file itself rather than make a shortcut)
+    //
+    GtkWidget* event_box = gtk_event_box_new();
+
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(event_box), FALSE);
+    gtk_container_add(GTK_CONTAINER(event_box), box);
+
+    g_signal_connect(
+        event_box,
+        "button-press-event",
+        G_CALLBACK(on_row_button_press_event),
+        ctl_srch
+    );
+
+    gtk_container_add(GTK_CONTAINER(row), event_box);
+    gtk_widget_show_all(row);
+
+    gtk_container_add(GTK_CONTAINER(ctl_srch->list_results), row);
+}
+
+static void wintc_toolbar_search_reset_file_search(
+    WinTCToolbarSearch* ctl_srch
+)
+{
+    if (ctl_srch->file_timer_id)
+    {
+        g_source_remove(ctl_srch->file_timer_id);
+        ctl_srch->file_timer_id = 0;
+    }
+
+    if (ctl_srch->file_cancel)
+    {
+        g_cancellable_cancel(ctl_srch->file_cancel);
+        g_clear_object(&(ctl_srch->file_cancel));
+    }
+
+    ctl_srch->file_search_live = FALSE;
+}
+
+static void wintc_toolbar_search_start_file_search(
+    WinTCToolbarSearch* ctl_srch
+)
+{
+    if (ctl_srch->file_cancel)
+    {
+        g_cancellable_cancel(ctl_srch->file_cancel);
+        g_clear_object(&(ctl_srch->file_cancel));
+    }
+
+    gchar* query =
+        g_strstrip(
+            g_strdup(
+                gtk_entry_get_text(GTK_ENTRY(ctl_srch->entry_search))
+            )
+        );
+
+    if (*query)
+    {
+        ctl_srch->file_cancel = g_cancellable_new();
+
+        wintc_srch_search_files_async(
+            query,
+            MAX_RESULTS_FILES,
+            ctl_srch->file_cancel,
+            on_file_search_done,
+            g_object_ref(ctl_srch)
+        );
+    }
+
+    g_free(query);
+}
+
+static void wintc_toolbar_search_show_row_menu(
+    WinTCToolbarSearch* ctl_srch,
+    GtkListBoxRow*      row,
+    GdkEvent*           event
+)
+{
+    gchar* target = get_row_target_path(row);
+
+    if (!target)
+    {
+        return;
+    }
+
+    gboolean   is_app   =
+        g_object_get_data(G_OBJECT(row), KEY_ROW_APP_INFO) != NULL;
+    gboolean   in_ql    = is_pinned_to_quick_launch(target);
+    GPtrArray* pins     = load_start_pins();
+    gboolean   in_start = find_start_pin(pins, target) >= 0;
+
+    g_ptr_array_unref(pins);
+    g_free(target);
+
+    GtkWidget* menu = gtk_menu_new();
+
+    struct
+    {
+        const gchar* label;
+        GCallback    callback;
+        gboolean     sensitive;
+    } items[] = {
+        {
+            "Open",
+            G_CALLBACK(on_menu_open_activate),
+            TRUE
+        },
+        {
+            "Open file location",
+            G_CALLBACK(on_menu_open_location_activate),
+            TRUE
+        },
+        { NULL, NULL, TRUE },
+        {
+            in_ql ? "Unpin from Quick Launch" : "Pin to Quick Launch",
+            G_CALLBACK(on_menu_pin_quick_launch_activate),
+            TRUE
+        },
+        {
+            in_start ? "Unpin from Start menu" : "Pin to Start menu",
+            G_CALLBACK(on_menu_pin_start_activate),
+            is_app // The Start menu only lists programs
+        },
+        { NULL, NULL, TRUE },
+        {
+            "Create desktop shortcut",
+            G_CALLBACK(on_menu_desktop_shortcut_activate),
+            TRUE
+        }
+    };
+
+    for (gsize i = 0; i < G_N_ELEMENTS(items); i++)
+    {
+        GtkWidget* item;
+
+        if (!items[i].label)
+        {
+            item = gtk_separator_menu_item_new();
+        }
+        else
+        {
+            item = gtk_menu_item_new_with_label(items[i].label);
+
+            gtk_widget_set_sensitive(item, items[i].sensitive);
+
+            g_object_set_data_full(
+                G_OBJECT(item),
+                KEY_MENU_ROW,
+                g_object_ref(row),
+                g_object_unref
+            );
+
+            g_signal_connect(
+                item,
+                "activate",
+                items[i].callback,
+                ctl_srch
+            );
+        }
+
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    }
+
+    gtk_widget_show_all(menu);
+
+    gtk_menu_attach_to_widget(GTK_MENU(menu), GTK_WIDGET(row), NULL);
+
+    g_signal_connect(
+        menu,
+        "deactivate",
+        G_CALLBACK(on_row_menu_deactivate),
+        ctl_srch
+    );
+
+    // The popup closes when it loses focus, which the menu taking the
+    // keyboard counts as - hold that off while the menu is open
+    //
+    set_popup_focus_out_blocked(ctl_srch, TRUE);
+
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), event);
+}
+
+static void set_popup_focus_out_blocked(
+    WinTCToolbarSearch* ctl_srch,
+    gboolean            blocked
+)
+{
+    // The display layer's handler is the only one connected to the popup's
+    // focus-out-event
+    //
+    guint signal_id = g_signal_lookup("focus-out-event", GTK_TYPE_WIDGET);
+
+    if (blocked)
+    {
+        g_signal_handlers_block_matched(
+            ctl_srch->popup,
+            G_SIGNAL_MATCH_ID,
+            signal_id,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+    }
+    else
+    {
+        g_signal_handlers_unblock_matched(
+            ctl_srch->popup,
+            G_SIGNAL_MATCH_ID,
+            signal_id,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+    }
+}
+
+//
+// PIN / SHORTCUT HELPERS
+//
+static gchar* get_row_target_path(
+    GtkListBoxRow* row
+)
+{
+    // Apps are their .desktop file, files are themselves
+    //
+    GDesktopAppInfo* app_info =
+        g_object_get_data(G_OBJECT(row), KEY_ROW_APP_INFO);
+
+    if (app_info)
+    {
+        return g_strdup(g_desktop_app_info_get_filename(app_info));
+    }
+
+    return g_strdup(g_object_get_data(G_OBJECT(row), KEY_ROW_FILE));
+}
+
+static gchar* get_quick_launch_path_for(
+    const gchar* target
+)
+{
+    gchar* name = g_path_get_basename(target);
+    gchar* ret  = wintc_profile_get_path(WINTC_COMPONENT_QUICK_ACCESS, name);
+
+    g_free(name);
+
+    return ret;
+}
+
+static gboolean is_pinned_to_quick_launch(
+    const gchar* target
+)
+{
+    // Launchers are copied in under the same name, anything else is a link
+    // to the original under the same name
+    //
+    gchar*   ql_path = get_quick_launch_path_for(target);
+    gboolean ret     = FALSE;
+
+    if (g_file_test(ql_path, G_FILE_TEST_IS_SYMLINK))
+    {
+        gchar* link = g_file_read_link(ql_path, NULL);
+
+        ret = g_strcmp0(link, target) == 0;
+
+        g_free(link);
+    }
+    else if (g_str_has_suffix(target, ".desktop"))
+    {
+        ret = g_file_test(ql_path, G_FILE_TEST_IS_REGULAR);
+    }
+
+    g_free(ql_path);
+
+    return ret;
+}
+
+static GPtrArray* load_start_pins(void)
+{
+    // Same format the Start menu reads: { "pinned": [ "/path/app.desktop" ] }
+    //
+    GPtrArray*  ret    = g_ptr_array_new_with_free_func(g_free);
+    gchar*      path   =
+        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
+    JsonParser* parser = json_parser_new();
+
+    if (
+        g_file_test(path, G_FILE_TEST_EXISTS) &&
+        json_parser_load_from_file(parser, path, NULL)
+    )
+    {
+        JsonNode* root = json_parser_get_root(parser);
+
+        if (root && JSON_NODE_HOLDS_OBJECT(root))
+        {
+            JsonObject* obj         = json_node_get_object(root);
+            JsonNode*   node_pinned =
+                json_object_has_member(obj, "pinned") ?
+                    json_object_get_member(obj, "pinned") : NULL;
+
+            if (node_pinned && JSON_NODE_HOLDS_ARRAY(node_pinned))
+            {
+                JsonArray* array = json_node_get_array(node_pinned);
+
+                for (guint i = 0; i < json_array_get_length(array); i++)
+                {
+                    JsonNode* element = json_array_get_element(array, i);
+
+                    if (
+                        JSON_NODE_HOLDS_VALUE(element) &&
+                        json_node_get_value_type(element) == G_TYPE_STRING
+                    )
+                    {
+                        g_ptr_array_add(ret, json_node_dup_string(element));
+                    }
+                }
+            }
+        }
+    }
+
+    g_object_unref(parser);
+    g_free(path);
+
+    return ret;
+}
+
+static void save_start_pins(
+    GPtrArray* pins
+)
+{
+    GError* error = NULL;
+
+    if (!wintc_profile_ensure_exists(WINTC_COMPONENT_TASKBAND, &error))
+    {
+        wintc_display_error_and_clear(&error, NULL);
+        return;
+    }
+
+    JsonBuilder* builder = json_builder_new();
+
+    json_builder_begin_object(builder);
+    json_builder_set_member_name(builder, "pinned");
+    json_builder_begin_array(builder);
+
+    for (guint i = 0; i < pins->len; i++)
+    {
+        json_builder_add_string_value(builder, g_ptr_array_index(pins, i));
+    }
+
+    json_builder_end_array(builder);
+    json_builder_end_object(builder);
+
+    JsonGenerator* generator = json_generator_new();
+    JsonNode*      root      = json_builder_get_root(builder);
+    gchar*         path      =
+        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
+
+    json_generator_set_root(generator, root);
+    json_generator_set_pretty(generator, TRUE);
+
+    if (!json_generator_to_file(generator, path, &error))
+    {
+        wintc_display_error_and_clear(&error, NULL);
+    }
+
+    g_free(path);
+    json_node_unref(root);
+    g_object_unref(generator);
+    g_object_unref(builder);
+}
+
+static gint find_start_pin(
+    GPtrArray*   pins,
+    const gchar* target
+)
+{
+    for (guint i = 0; i < pins->len; i++)
+    {
+        if (g_strcmp0(g_ptr_array_index(pins, i), target) == 0)
+        {
+            return (gint) i;
+        }
+    }
+
+    return -1;
+}
+
+static gchar* make_unique_path(
+    const gchar* dir,
+    const gchar* name
+)
+{
+    // name, then "name (2)", "name (3)"... keeping a .desktop extension last
+    //
+    gboolean is_desktop = g_str_has_suffix(name, ".desktop");
+    gchar*   base       =
+        is_desktop ?
+            g_strndup(name, strlen(name) - strlen(".desktop")) :
+            g_strdup(name);
+    gchar*   ret        = NULL;
+
+    for (gint i = 1; i < 1000; i++)
+    {
+        gchar* try_name =
+            i == 1 ?
+                g_strdup(name) :
+                g_strdup_printf(
+                    is_desktop ? "%s (%d).desktop" : "%s (%d)",
+                    base,
+                    i
+                );
+
+        g_free(ret);
+        ret = g_build_filename(dir, try_name, NULL);
+
+        g_free(try_name);
+
+        if (!g_file_test(ret, G_FILE_TEST_EXISTS | G_FILE_TEST_IS_SYMLINK))
+        {
+            break;
+        }
+    }
+
+    g_free(base);
+
+    return ret;
 }
 
 static void wintc_toolbar_search_move_selection(
@@ -671,6 +1412,25 @@ static void wintc_toolbar_search_launch_row(
 
     if (!app_info)
     {
+        // A file or folder - open it with whatever handles it
+        //
+        const gchar* path = g_object_get_data(G_OBJECT(row), KEY_ROW_FILE);
+
+        if (path)
+        {
+            gchar*  copy  = g_strdup(path);
+            GError* error = NULL;
+
+            gtk_widget_hide(ctl_srch->popup);
+
+            if (!wintc_launch_command(copy, &error))
+            {
+                wintc_nice_error_and_clear(&error, NULL);
+            }
+
+            g_free(copy);
+        }
+
         return;
     }
 
@@ -839,6 +1599,66 @@ static void on_list_results_row_activated(
     wintc_toolbar_search_launch_row(WINTC_TOOLBAR_SEARCH(user_data), row);
 }
 
+static void on_row_drag_begin(
+    WINTC_UNUSED(GtkWidget*      self),
+    WINTC_UNUSED(GdkDragContext* context),
+    gpointer user_data
+)
+{
+    // Get out of the way so the result can be dropped on whatever is
+    // underneath, like the Start menu does - hide once the drag is under way
+    // rather than from inside the handler
+    //
+    g_idle_add_full(
+        G_PRIORITY_DEFAULT_IDLE,
+        cb_idle_hide_popup,
+        g_object_ref(user_data),
+        g_object_unref
+    );
+}
+
+static void on_row_drag_data_get(
+    WINTC_UNUSED(GtkWidget* self),
+    WINTC_UNUSED(GdkDragContext* context),
+    GtkSelectionData* selection_data,
+    WINTC_UNUSED(guint info),
+    WINTC_UNUSED(guint time),
+    gpointer          user_data
+)
+{
+    // user_data is the result row, which holds the app info
+    //
+    GDesktopAppInfo* app_info =
+        g_object_get_data(G_OBJECT(user_data), KEY_ROW_APP_INFO);
+
+    if (!app_info)
+    {
+        return;
+    }
+
+    const gchar* filename = g_desktop_app_info_get_filename(app_info);
+    gchar*       uri      =
+        filename ? g_filename_to_uri(filename, NULL, NULL) : NULL;
+
+    if (uri)
+    {
+        gchar* uris[] = { uri, NULL };
+
+        gtk_selection_data_set_uris(selection_data, uris);
+    }
+
+    g_free(uri);
+}
+
+static gboolean cb_idle_hide_popup(
+    gpointer user_data
+)
+{
+    gtk_widget_hide(WINTC_TOOLBAR_SEARCH(user_data)->popup);
+
+    return G_SOURCE_REMOVE;
+}
+
 static void on_popup_hide(
     WINTC_UNUSED(GtkWidget* self),
     gpointer user_data
@@ -846,4 +1666,443 @@ static void on_popup_hide(
 {
     WINTC_TOOLBAR_SEARCH(user_data)->time_popup_closed =
         g_get_monotonic_time();
+
+    wintc_toolbar_search_reset_file_search(WINTC_TOOLBAR_SEARCH(user_data));
+}
+
+static gboolean cb_file_search_delay(
+    gpointer user_data
+)
+{
+    WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(user_data);
+
+    ctl_srch->file_timer_id    = 0;
+    ctl_srch->file_search_live = TRUE;
+
+    wintc_toolbar_search_start_file_search(ctl_srch);
+
+    return G_SOURCE_REMOVE;
+}
+
+static void on_file_search_done(
+    WINTC_UNUSED(GObject* source_object),
+    GAsyncResult* result,
+    gpointer      user_data
+)
+{
+    WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(user_data);
+    GError*             error    = NULL;
+    GPtrArray*          paths    =
+        wintc_srch_search_files_finish(result, &error);
+
+    // Ignore anything but the latest search (the query has moved on, or the
+    // popup was closed)
+    //
+    if (
+        !paths ||
+        !(ctl_srch->popup) ||
+        !(ctl_srch->file_cancel) ||
+        g_task_get_cancellable(G_TASK(result)) != ctl_srch->file_cancel
+    )
+    {
+        g_clear_error(&error);
+
+        if (paths)
+        {
+            g_ptr_array_unref(paths);
+        }
+
+        g_object_unref(ctl_srch);
+        return;
+    }
+
+    g_clear_object(&(ctl_srch->file_cancel));
+
+    for (guint i = 0; i < paths->len; i++)
+    {
+        wintc_toolbar_search_add_file_result(
+            ctl_srch,
+            g_ptr_array_index(paths, i)
+        );
+    }
+
+    const gchar* showing =
+        gtk_stack_get_visible_child_name(GTK_STACK(ctl_srch->stack_results));
+
+    if (g_strcmp0(showing, "none") == 0)
+    {
+        if (paths->len)
+        {
+            // Only files matched - show them, ready for Enter
+            //
+            gtk_list_box_select_row(
+                GTK_LIST_BOX(ctl_srch->list_results),
+                gtk_list_box_get_row_at_index(
+                    GTK_LIST_BOX(ctl_srch->list_results),
+                    0
+                )
+            );
+
+            gtk_stack_set_visible_child_name(
+                GTK_STACK(ctl_srch->stack_results),
+                "results"
+            );
+        }
+        else
+        {
+            gchar* query =
+                g_strstrip(
+                    g_strdup(
+                        gtk_entry_get_text(GTK_ENTRY(ctl_srch->entry_search))
+                    )
+                );
+            gchar* msg = g_strdup_printf("No results for \"%s\"", query);
+
+            gtk_label_set_text(GTK_LABEL(ctl_srch->label_no_results), msg);
+
+            g_free(msg);
+            g_free(query);
+        }
+    }
+
+    g_ptr_array_unref(paths);
+    g_object_unref(ctl_srch);
+}
+
+static gboolean on_row_button_press_event(
+    GtkWidget*      self,
+    GdkEventButton* event,
+    gpointer        user_data
+)
+{
+    if (
+        event->type   != GDK_BUTTON_PRESS ||
+        event->button != GDK_BUTTON_SECONDARY
+    )
+    {
+        return GDK_EVENT_PROPAGATE;
+    }
+
+    WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(user_data);
+    GtkWidget*          row      =
+        gtk_widget_get_ancestor(self, GTK_TYPE_LIST_BOX_ROW);
+
+    if (!row)
+    {
+        return GDK_EVENT_PROPAGATE;
+    }
+
+    gtk_list_box_select_row(
+        GTK_LIST_BOX(ctl_srch->list_results),
+        GTK_LIST_BOX_ROW(row)
+    );
+
+    wintc_toolbar_search_show_row_menu(
+        ctl_srch,
+        GTK_LIST_BOX_ROW(row),
+        (GdkEvent*) event
+    );
+
+    return GDK_EVENT_STOP;
+}
+
+static void on_menu_open_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+)
+{
+    wintc_toolbar_search_launch_row(
+        WINTC_TOOLBAR_SEARCH(user_data),
+        g_object_get_data(G_OBJECT(self), KEY_MENU_ROW)
+    );
+}
+
+static void on_menu_open_location_activate(
+    GtkMenuItem* self,
+    gpointer     user_data
+)
+{
+    WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(user_data);
+    gchar*              target   =
+        get_row_target_path(g_object_get_data(G_OBJECT(self), KEY_MENU_ROW));
+
+    if (!target)
+    {
+        return;
+    }
+
+    gchar*  dir     = g_path_get_dirname(target);
+    gchar*  quoted  = g_shell_quote(dir);
+    gchar*  cmdline = g_strdup_printf("explorer %s", quoted);
+    GError* error   = NULL;
+
+    gtk_widget_hide(ctl_srch->popup);
+
+    if (!wintc_launch_command(cmdline, &error))
+    {
+        wintc_nice_error_and_clear(&error, NULL);
+    }
+
+    g_free(cmdline);
+    g_free(quoted);
+    g_free(dir);
+    g_free(target);
+}
+
+static void on_menu_pin_quick_launch_activate(
+    GtkMenuItem* self,
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    gchar* target =
+        get_row_target_path(g_object_get_data(G_OBJECT(self), KEY_MENU_ROW));
+
+    if (!target)
+    {
+        return;
+    }
+
+    GError* error   = NULL;
+    gchar*  ql_path = get_quick_launch_path_for(target);
+
+    if (is_pinned_to_quick_launch(target))
+    {
+        // Unpin - only our copy/link goes, the Quick Launch toolbar notices
+        //
+        GFile* file = g_file_new_for_path(ql_path);
+
+        if (!g_file_delete(file, NULL, &error))
+        {
+            wintc_display_error_and_clear(&error, NULL);
+        }
+
+        g_object_unref(file);
+    }
+    else if (
+        g_file_test(ql_path, G_FILE_TEST_EXISTS | G_FILE_TEST_IS_SYMLINK)
+    )
+    {
+        g_set_error(
+            &error,
+            G_IO_ERROR,
+            G_IO_ERROR_EXISTS,
+            "Something else called \"%s\" is already in Quick Launch.",
+            ql_path
+        );
+
+        wintc_display_error_and_clear(&error, NULL);
+    }
+    else if (
+        wintc_profile_ensure_exists(WINTC_COMPONENT_QUICK_ACCESS, &error)
+    )
+    {
+        GFile*   src  = g_file_new_for_path(target);
+        GFile*   dest = g_file_new_for_path(ql_path);
+        gboolean ok;
+
+        if (g_str_has_suffix(target, ".desktop"))
+        {
+            ok =
+                g_file_copy(
+                    src,
+                    dest,
+                    G_FILE_COPY_NONE,
+                    NULL,
+                    NULL,
+                    NULL,
+                    &error
+                );
+        }
+        else
+        {
+            ok = g_file_make_symbolic_link(dest, target, NULL, &error);
+        }
+
+        if (!ok)
+        {
+            wintc_display_error_and_clear(&error, NULL);
+        }
+
+        g_object_unref(src);
+        g_object_unref(dest);
+    }
+    else
+    {
+        wintc_display_error_and_clear(&error, NULL);
+    }
+
+    g_free(ql_path);
+    g_free(target);
+}
+
+static void on_menu_pin_start_activate(
+    GtkMenuItem* self,
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    gchar* target =
+        get_row_target_path(g_object_get_data(G_OBJECT(self), KEY_MENU_ROW));
+
+    if (!target)
+    {
+        return;
+    }
+
+    // Toggle - the Start menu rebuilds itself when the file changes
+    //
+    GPtrArray* pins  = load_start_pins();
+    gint       index = find_start_pin(pins, target);
+
+    if (index >= 0)
+    {
+        g_ptr_array_remove_index(pins, index);
+    }
+    else
+    {
+        g_ptr_array_add(pins, g_strdup(target));
+    }
+
+    save_start_pins(pins);
+
+    g_ptr_array_unref(pins);
+    g_free(target);
+}
+
+static void on_menu_desktop_shortcut_activate(
+    GtkMenuItem* self,
+    WINTC_UNUSED(gpointer user_data)
+)
+{
+    gchar* target =
+        get_row_target_path(g_object_get_data(G_OBJECT(self), KEY_MENU_ROW));
+
+    if (!target)
+    {
+        return;
+    }
+
+    const gchar* desktop_dir =
+        g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
+    gchar*       fallback    = NULL;
+
+    if (!desktop_dir)
+    {
+        fallback    = g_build_filename(g_get_home_dir(), "Desktop", NULL);
+        desktop_dir = fallback;
+    }
+
+    GError* error = NULL;
+    gchar*  name  = g_path_get_basename(target);
+
+    if (g_str_has_suffix(target, ".desktop"))
+    {
+        // Same as dragging the app onto the desktop - a copy of its launcher
+        //
+        gchar* dest_path = make_unique_path(desktop_dir, name);
+        GFile* src       = g_file_new_for_path(target);
+        GFile* dest      = g_file_new_for_path(dest_path);
+
+        if (
+            !g_file_copy(
+                src,
+                dest,
+                G_FILE_COPY_NONE,
+                NULL,
+                NULL,
+                NULL,
+                &error
+            )
+        )
+        {
+            wintc_display_error_and_clear(&error, NULL);
+        }
+
+        g_object_unref(src);
+        g_object_unref(dest);
+        g_free(dest_path);
+    }
+    else
+    {
+        // Same as Create Shortcut in Explorer - a link called "Shortcut to X"
+        //
+        gchar* link_name = g_strdup_printf("Shortcut to %s", name);
+        gchar* dest_path = make_unique_path(desktop_dir, link_name);
+        GFile* dest      = g_file_new_for_path(dest_path);
+
+        if (!g_file_make_symbolic_link(dest, target, NULL, &error))
+        {
+            wintc_display_error_and_clear(&error, NULL);
+        }
+
+        g_object_unref(dest);
+        g_free(dest_path);
+        g_free(link_name);
+    }
+
+    g_free(name);
+    g_free(fallback);
+    g_free(target);
+}
+
+static void on_row_menu_deactivate(
+    GtkMenuShell* self,
+    gpointer      user_data
+)
+{
+    WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(user_data);
+
+    // The chosen item is activated after this, so destroy the menu later -
+    // and give the search box its focus back if the popup is still open
+    //
+    g_idle_add(cb_idle_destroy_menu, self);
+
+    if (!(ctl_srch->popup))
+    {
+        return;
+    }
+
+    set_popup_focus_out_blocked(ctl_srch, FALSE);
+
+    if (gtk_widget_get_visible(ctl_srch->popup))
+    {
+        gtk_widget_grab_focus(ctl_srch->entry_search);
+
+        // If the menu was dismissed by clicking somewhere else, the popup
+        // never gets its focus back - close it then, once things settle
+        //
+        g_timeout_add_full(
+            G_PRIORITY_DEFAULT,
+            200,
+            cb_check_popup_focus,
+            g_object_ref(ctl_srch),
+            g_object_unref
+        );
+    }
+}
+
+static gboolean cb_check_popup_focus(
+    gpointer user_data
+)
+{
+    WinTCToolbarSearch* ctl_srch = WINTC_TOOLBAR_SEARCH(user_data);
+
+    if (
+        ctl_srch->popup                          &&
+        gtk_widget_get_visible(ctl_srch->popup) &&
+        !gtk_window_is_active(GTK_WINDOW(ctl_srch->popup))
+    )
+    {
+        gtk_widget_hide(ctl_srch->popup);
+    }
+
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean cb_idle_destroy_menu(
+    gpointer user_data
+)
+{
+    gtk_widget_destroy(GTK_WIDGET(user_data));
+
+    return G_SOURCE_REMOVE;
 }

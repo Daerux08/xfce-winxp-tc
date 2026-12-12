@@ -4,6 +4,26 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Search: file results, right-click menu, drag results to the desktop
+
+- Win+S also searches your home folder for files and folders by name. It
+  starts 3 seconds after you start typing ("Searching for files..." shows
+  meanwhile if no apps match), then searches again shortly after each change.
+  Up to 8 results appear under "Files" with the folder they are in; names
+  starting with the query and shallower items come first. Hidden folders are
+  skipped and folder links are not followed; a search stops after 4 seconds
+  or 500,000 entries. Enter or a click opens the file with its usual program.
+- Right-click any result for **Open**, **Open file location** (opens the
+  containing folder in Explorer), **Pin to / Unpin from Quick Launch**,
+  **Pin to / Unpin from Start menu** (programs only) and **Create desktop
+  shortcut**. Programs are pinned and put on the desktop as a copy of their
+  launcher; files and folders as a link ("Shortcut to X" on the desktop).
+- The search popup stays open while its right-click menu is shown, and closes
+  afterwards if you clicked somewhere else.
+- Drag an app or setting result onto the desktop (or Quick Launch) to make a
+  shortcut; the popup gets out of the way as the drag starts.
+- New dependencies for the search toolbar: json-glib and wintc-exec.
+
 ## Start menu pinned items; folders show program names for launchers
 
 - The Start menu shows pinned programs under Internet and E-mail (up to 16).
