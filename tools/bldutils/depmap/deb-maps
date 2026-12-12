@@ -31,8 +31,6 @@ gtk4-->bt-->libgtk-4-dev
 gtk4-->rt-->libgtk-4-1
 gvfs-->bt-->NULL
 gvfs-->rt-->gvfs
-json-glib-->bt-->libjson-glib-dev
-json-glib-->rt-->libjson-glib-1.0-0
 lightdm-->bt-->liblightdm-gobject-dev|liblightdm-gobject-1-dev
 lightdm-->rt-->liblightdm-gobject-1-0
 msgfmt-->bt,rt-->gettext

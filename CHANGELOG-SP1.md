@@ -4,6 +4,23 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Store taskbar, Quick Launch and Start menu settings in the registry
+
+- The settings added on this branch now live in the WinTC registry like the
+  rest of the shell's settings, instead of JSON files in
+  `~/.config/wintc/taskband`:
+  - Lock the Taskbar: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced`,
+    `TaskbarSizeMove` (DWORD, 1 = unlocked; missing or 0 = locked, as on XP)
+  - Quick Launch button order: `...\Explorer\Taskband`, `QuickLaunchOrder`
+    (string, one file name per line)
+  - Start menu pinned programs: `...\Explorer\StartPage`, `PinnedItems`
+    (string, one `.desktop` path per line)
+- The Start menu notices pin changes by comparing the value with the one it
+  last built the menu from (it used to check the file's modified time).
+- json-glib is no longer needed (removed from the taskband and search
+  toolbar dependencies and from the distro dependency maps); they use
+  wintc-registry and wintc-syscfg instead.
+
 ## Taskband: task buttons can be reordered while the taskbar is locked
 
 - Locking the taskbar no longer stops task buttons being dragged to reorder

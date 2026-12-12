@@ -3,13 +3,14 @@
 #include <gio/gdesktopappinfo.h>
 #include <glib.h>
 #include <gtk/gtk.h>
-#include <json-glib/json-glib.h>
 #include <string.h>
 #include <wintc/comgtk.h>
 #include <wintc/exec.h>
+#include <wintc/registry.h>
 #include <wintc/shelldpa.h>
 #include <wintc/shellext.h>
 #include <wintc/shlang.h>
+#include <wintc/syscfg.h>
 
 #include "apps.h"
 #include "files.h"
@@ -28,12 +29,10 @@
 #define FILE_SEARCH_DELAY_MS    3000
 #define FILE_SEARCH_DEBOUNCE_MS 300
 
-// Where pins go - must match the taskband's Quick Launch toolbar and Start
-// menu
+// Where Quick Launch pins go - must match the taskband's Quick Launch toolbar
+// (Start menu pins are in the registry, see WINTC_CFG_REGKEY_STARTPAGE)
 //
 #define WINTC_COMPONENT_QUICK_ACCESS "quick-launch"
-#define WINTC_COMPONENT_TASKBAND     "taskband"
-#define START_PINS_FILENAME          "start-pinned.json"
 
 #define ICON_SIZE_BEST_MATCH 32
 #define ICON_SIZE_RESULT     24
@@ -124,6 +123,7 @@ static gchar* get_quick_launch_path_for(
 static gboolean is_pinned_to_quick_launch(
     const gchar* target
 );
+static WinTCRegistry* get_registry(void);
 static GPtrArray* load_start_pins(void);
 static void save_start_pins(
     GPtrArray* pins
@@ -1216,51 +1216,62 @@ static gboolean is_pinned_to_quick_launch(
     return ret;
 }
 
-static GPtrArray* load_start_pins(void)
+static WinTCRegistry* get_registry(void)
 {
-    // Same format the Start menu reads: { "pinned": [ "/path/app.desktop" ] }
-    //
-    GPtrArray*  ret    = g_ptr_array_new_with_free_func(g_free);
-    gchar*      path   =
-        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
-    JsonParser* parser = json_parser_new();
+    static WinTCRegistry* s_registry = NULL;
 
-    if (
-        g_file_test(path, G_FILE_TEST_EXISTS) &&
-        json_parser_load_from_file(parser, path, NULL)
-    )
+    if (!s_registry)
     {
-        JsonNode* root = json_parser_get_root(parser);
-
-        if (root && JSON_NODE_HOLDS_OBJECT(root))
-        {
-            JsonObject* obj         = json_node_get_object(root);
-            JsonNode*   node_pinned =
-                json_object_has_member(obj, "pinned") ?
-                    json_object_get_member(obj, "pinned") : NULL;
-
-            if (node_pinned && JSON_NODE_HOLDS_ARRAY(node_pinned))
-            {
-                JsonArray* array = json_node_get_array(node_pinned);
-
-                for (guint i = 0; i < json_array_get_length(array); i++)
-                {
-                    JsonNode* element = json_array_get_element(array, i);
-
-                    if (
-                        JSON_NODE_HOLDS_VALUE(element) &&
-                        json_node_get_value_type(element) == G_TYPE_STRING
-                    )
-                    {
-                        g_ptr_array_add(ret, json_node_dup_string(element));
-                    }
-                }
-            }
-        }
+        s_registry = wintc_registry_new();
     }
 
-    g_object_unref(parser);
-    g_free(path);
+    return s_registry;
+}
+
+static GPtrArray* load_start_pins(void)
+{
+    // Same value the Start menu reads: PinnedItems, one .desktop path per
+    // line (the registry has no list type)
+    //
+    GError*    error     = NULL;
+    GPtrArray* ret       = g_ptr_array_new_with_free_func(g_free);
+    gchar*     sz_pinned = NULL;
+
+    if (
+        !wintc_registry_create_key(
+            get_registry(),
+            WINTC_CFG_REGKEY_STARTPAGE,
+            &error
+        ) ||
+        !wintc_registry_get_key_value(
+            get_registry(),
+            WINTC_CFG_REGKEY_STARTPAGE,
+            "PinnedItems",
+            WINTC_REG_SZ,
+            &sz_pinned,
+            &error
+        )
+    )
+    {
+        wintc_log_error_and_clear(&error);
+        return ret;
+    }
+
+    if (sz_pinned)
+    {
+        gchar** paths = g_strsplit(sz_pinned, "\n", -1);
+
+        for (gchar** path = paths; *path; path++)
+        {
+            if (**path)
+            {
+                g_ptr_array_add(ret, g_strdup(*path));
+            }
+        }
+
+        g_strfreev(paths);
+        g_free(sz_pinned);
+    }
 
     return ret;
 }
@@ -1269,45 +1280,46 @@ static void save_start_pins(
     GPtrArray* pins
 )
 {
-    GError* error = NULL;
-
-    if (!wintc_profile_ensure_exists(WINTC_COMPONENT_TASKBAND, &error))
-    {
-        wintc_display_error_and_clear(&error, NULL);
-        return;
-    }
-
-    JsonBuilder* builder = json_builder_new();
-
-    json_builder_begin_object(builder);
-    json_builder_set_member_name(builder, "pinned");
-    json_builder_begin_array(builder);
+    GError*  error  = NULL;
+    GString* pinned = g_string_new(NULL);
 
     for (guint i = 0; i < pins->len; i++)
     {
-        json_builder_add_string_value(builder, g_ptr_array_index(pins, i));
+        const gchar* path = g_ptr_array_index(pins, i);
+
+        if (strchr(path, '\n')) // Can't be stored one per line
+        {
+            continue;
+        }
+
+        if (pinned->len)
+        {
+            g_string_append_c(pinned, '\n');
+        }
+
+        g_string_append(pinned, path);
     }
 
-    json_builder_end_array(builder);
-    json_builder_end_object(builder);
+    // The registry takes the address of the string for SZ values
+    //
+    const gchar* sz_pinned = pinned->str;
 
-    JsonGenerator* generator = json_generator_new();
-    JsonNode*      root      = json_builder_get_root(builder);
-    gchar*         path      =
-        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
-
-    json_generator_set_root(generator, root);
-    json_generator_set_pretty(generator, TRUE);
-
-    if (!json_generator_to_file(generator, path, &error))
+    if (
+        !wintc_registry_set_key_value(
+            get_registry(),
+            WINTC_CFG_REGKEY_STARTPAGE,
+            "PinnedItems",
+            WINTC_REG_SZ,
+            &sz_pinned,
+            FALSE,
+            &error
+        )
+    )
     {
         wintc_display_error_and_clear(&error, NULL);
     }
 
-    g_free(path);
-    json_node_unref(root);
-    g_object_unref(generator);
-    g_object_unref(builder);
+    g_string_free(pinned, TRUE);
 }
 
 static gint find_start_pin(

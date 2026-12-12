@@ -1,23 +1,22 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
-#include <json-glib/json-glib.h>
 #include <string.h>
 #include <wintc/comgtk.h>
 #include <wintc/exec.h>
+#include <wintc/registry.h>
 #include <wintc/shcommon.h>
 #include <wintc/shellext.h>
+#include <wintc/syscfg.h>
 
 #include "../intapi.h"
 #include "toolbar.h"
 
 #define WINTC_COMPONENT_QUICK_ACCESS "quick-launch"
-#define WINTC_COMPONENT_TASKBAND     "taskband"
 
-// The order of the buttons is kept outside of the Quick Launch folder, since
-// every file in there becomes a button
+// The order of the buttons is kept in the registry rather than the Quick
+// Launch folder, since every file in there becomes a button
 //
-#define QACCESS_ORDER_FILENAME "quick-launch.json"
 
 #define QACCESS_DRAG_THRESHOLD 8
 
@@ -147,7 +146,8 @@ struct _WinTCToolbarQuickAccess
 
     // Saved button order - file names (not paths) in the Quick Launch folder
     //
-    GPtrArray* order;
+    GPtrArray*     order;
+    WinTCRegistry* registry;
 
     // Drag to reorder
     //
@@ -210,7 +210,8 @@ static void wintc_toolbar_quick_access_init(
             (GDestroyNotify) g_free
         );
 
-    self->order = g_ptr_array_new_with_free_func(g_free);
+    self->order    = g_ptr_array_new_with_free_func(g_free);
+    self->registry = wintc_registry_new();
 
     // Initialise UI
     //
@@ -315,6 +316,7 @@ static void wintc_toolbar_quick_access_dispose(
     }
 
     g_clear_object(&(toolbar_qaccess->monitor_dir));
+    g_clear_object(&(toolbar_qaccess->registry));
 
     (G_OBJECT_CLASS(wintc_toolbar_quick_access_parent_class))
         ->dispose(object);
@@ -597,133 +599,107 @@ static void wintc_toolbar_quick_access_load_order(
     WinTCToolbarQuickAccess* toolbar_qaccess
 )
 {
-    GError*     error  = NULL;
-    gchar*      path   =
-        wintc_profile_get_path(
-            WINTC_COMPONENT_TASKBAND,
-            QACCESS_ORDER_FILENAME
-        );
-    JsonParser* parser = json_parser_new();
+    // QuickLaunchOrder holds the file names, one per line (the registry has
+    // no list type)
+    //
+    GError* error    = NULL;
+    gchar*  sz_order = NULL;
 
     g_ptr_array_set_size(toolbar_qaccess->order, 0);
 
-    if (!g_file_test(path, G_FILE_TEST_EXISTS))
-    {
-        goto cleanup;
-    }
-
-    if (!json_parser_load_from_file(parser, path, &error))
+    if (
+        !wintc_registry_create_key(
+            toolbar_qaccess->registry,
+            WINTC_CFG_REGKEY_TASKBAND,
+            &error
+        ) ||
+        !wintc_registry_get_key_value(
+            toolbar_qaccess->registry,
+            WINTC_CFG_REGKEY_TASKBAND,
+            "QuickLaunchOrder",
+            WINTC_REG_SZ,
+            &sz_order,
+            &error
+        )
+    )
     {
         wintc_log_error_and_clear(&error);
-        goto cleanup;
+        return;
     }
 
-    // Expect { "order": [ "file name", ... ] }
-    //
-    JsonNode* root = json_parser_get_root(parser);
-
-    if (!root || !JSON_NODE_HOLDS_OBJECT(root))
+    if (!sz_order)
     {
-        g_warning("taskband: qaccess: ignoring malformed %s", path);
-        goto cleanup;
+        return;
     }
 
-    JsonObject* obj = json_node_get_object(root);
+    gchar** names = g_strsplit(sz_order, "\n", -1);
 
-    if (!json_object_has_member(obj, "order"))
+    for (gchar** name = names; *name; name++)
     {
-        goto cleanup;
-    }
-
-    JsonNode* node_order = json_object_get_member(obj, "order");
-
-    if (!JSON_NODE_HOLDS_ARRAY(node_order))
-    {
-        g_warning("taskband: qaccess: ignoring malformed %s", path);
-        goto cleanup;
-    }
-
-    JsonArray* array = json_node_get_array(node_order);
-
-    for (guint i = 0; i < json_array_get_length(array); i++)
-    {
-        JsonNode* element = json_array_get_element(array, i);
-
         if (
-            JSON_NODE_HOLDS_VALUE(element) &&
-            json_node_get_value_type(element) == G_TYPE_STRING
+            **name &&
+            !strchr(*name, G_DIR_SEPARATOR) &&
+            wintc_toolbar_quick_access_get_index_for_name(
+                toolbar_qaccess,
+                *name
+            ) < 0
         )
         {
-            const gchar* name = json_node_get_string(element);
-
-            if (
-                name && *name &&
-                !strchr(name, G_DIR_SEPARATOR) &&
-                wintc_toolbar_quick_access_get_index_for_name(
-                    toolbar_qaccess,
-                    name
-                ) < 0
-            )
-            {
-                g_ptr_array_add(toolbar_qaccess->order, g_strdup(name));
-            }
+            g_ptr_array_add(toolbar_qaccess->order, g_strdup(*name));
         }
     }
 
-cleanup:
-    g_object_unref(parser);
-    g_free(path);
+    g_strfreev(names);
+    g_free(sz_order);
 }
 
 static void wintc_toolbar_quick_access_save_order(
     WinTCToolbarQuickAccess* toolbar_qaccess
 )
 {
-    GError* error = NULL;
-
-    if (!wintc_profile_ensure_exists(WINTC_COMPONENT_TASKBAND, &error))
-    {
-        wintc_log_error_and_clear(&error);
-        return;
-    }
-
-    JsonBuilder* builder = json_builder_new();
-
-    json_builder_begin_object(builder);
-    json_builder_set_member_name(builder, "order");
-    json_builder_begin_array(builder);
+    GError*  error = NULL;
+    GString* order = g_string_new(NULL);
 
     for (guint i = 0; i < toolbar_qaccess->order->len; i++)
     {
-        json_builder_add_string_value(
-            builder,
-            g_ptr_array_index(toolbar_qaccess->order, i)
-        );
+        const gchar* name = g_ptr_array_index(toolbar_qaccess->order, i);
+
+        // A name with a line break can't be stored - it just goes on the end
+        // next time
+        //
+        if (strchr(name, '\n'))
+        {
+            continue;
+        }
+
+        if (order->len)
+        {
+            g_string_append_c(order, '\n');
+        }
+
+        g_string_append(order, name);
     }
 
-    json_builder_end_array(builder);
-    json_builder_end_object(builder);
+    // The registry takes the address of the string for SZ values
+    //
+    const gchar* sz_order = order->str;
 
-    JsonGenerator* generator = json_generator_new();
-    JsonNode*      root      = json_builder_get_root(builder);
-    gchar*         path      =
-        wintc_profile_get_path(
-            WINTC_COMPONENT_TASKBAND,
-            QACCESS_ORDER_FILENAME
-        );
-
-    json_generator_set_root(generator, root);
-    json_generator_set_pretty(generator, TRUE);
-
-    if (!json_generator_to_file(generator, path, &error))
+    if (
+        !wintc_registry_set_key_value(
+            toolbar_qaccess->registry,
+            WINTC_CFG_REGKEY_TASKBAND,
+            "QuickLaunchOrder",
+            WINTC_REG_SZ,
+            &sz_order,
+            FALSE,
+            &error
+        )
+    )
     {
         wintc_log_error_and_clear(&error);
     }
 
-    g_free(path);
-    json_node_unref(root);
-    g_object_unref(generator);
-    g_object_unref(builder);
+    g_string_free(order, TRUE);
 }
 
 static gint wintc_toolbar_quick_access_get_index_for_name(

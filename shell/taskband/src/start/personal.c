@@ -2,17 +2,17 @@
 #include <garcon-gtk/garcon-gtk.h>
 #include <glib.h>
 #include <glib/gi18n.h>
-#include <glib/gstdio.h>
 #include <gtk/gtk.h>
-#include <json-glib/json-glib.h>
 #include <pwd.h>
 #include <sys/types.h>
 #include <wintc/comctl.h>
 #include <wintc/comgtk.h>
 #include <wintc/exec.h>
 #include <wintc/netshell.h>
+#include <wintc/registry.h>
 #include <wintc/shelldpa.h>
 #include <wintc/shlang.h>
+#include <wintc/syscfg.h>
 
 #include "menumod.h"
 #include "mfu.h"
@@ -28,12 +28,10 @@
 #define MAX_MFU_ITEM_COUNT 6
 #define TOTAL_PROGRAMS_ITEM_COUNT (DEFAULT_ITEM_COUNT + MAX_MFU_ITEM_COUNT)
 
-// Pinned items - written by things like the search popup's "Pin to Start
-// menu", shown under Internet and E-mail
+// Pinned items - written to the registry by things like the search popup's
+// "Pin to Start menu", shown under Internet and E-mail
 //
-#define WINTC_COMPONENT_TASKBAND "taskband"
-#define START_PINS_FILENAME      "start-pinned.json"
-#define MAX_PINNED_ITEM_COUNT    16
+#define MAX_PINNED_ITEM_COUNT 16
 
 #define PLACE_ICON_SIZE   24
 #define PROGRAM_ICON_SIZE 32
@@ -71,8 +69,10 @@ static GtkWidget* create_personal_menu_item_from_desktop_entry(
 static void refresh_personal_menu(
     WinTCToolbarStart* toolbar_start
 );
+static WinTCRegistry* get_registry(void);
+static gchar* get_start_pins_value(void);
 static GList* load_start_pins(void);
-static gint64 get_start_pins_mtime(void);
+static guint get_start_pins_hash(void);
 static void refresh_userpic(
     WinTCToolbarStart* toolbar_start
 );
@@ -494,7 +494,7 @@ void open_personal_menu(
 
     // Rebuild if the pinned items have changed since we last built the menu
     //
-    if (get_start_pins_mtime() != toolbar_start->personal.pins_mtime)
+    if (get_start_pins_hash() != toolbar_start->personal.pins_hash)
     {
         toolbar_start->personal.sync_menu_refresh = TRUE;
     }
@@ -963,7 +963,7 @@ static void refresh_personal_menu(
     GList* pin_list = load_start_pins();
     guint  n_pinned = 0;
 
-    toolbar_start->personal.pins_mtime = get_start_pins_mtime();
+    toolbar_start->personal.pins_hash = get_start_pins_hash();
 
     for (GList* iter = pin_list; iter; iter = iter->next)
     {
@@ -1545,84 +1545,81 @@ static void on_menu_item_show_all_connections_activate(
     }
 }
 
-static GList* load_start_pins(void)
+static WinTCRegistry* get_registry(void)
 {
-    // Expect { "pinned": [ "/path/to/app.desktop", ... ] }
-    //
-    GError*     error  = NULL;
-    GList*      ret    = NULL;
-    gchar*      path   =
-        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
-    JsonParser* parser = json_parser_new();
+    static WinTCRegistry* s_registry = NULL;
 
-    if (!g_file_test(path, G_FILE_TEST_EXISTS))
+    if (!s_registry)
     {
-        goto cleanup;
+        s_registry = wintc_registry_new();
     }
 
-    if (!json_parser_load_from_file(parser, path, &error))
+    return s_registry;
+}
+
+static gchar* get_start_pins_value(void)
+{
+    // PinnedItems holds the .desktop paths, one per line (the registry has no
+    // list type)
+    //
+    GError* error     = NULL;
+    gchar*  sz_pinned = NULL;
+
+    if (
+        !wintc_registry_create_key(
+            get_registry(),
+            WINTC_CFG_REGKEY_STARTPAGE,
+            &error
+        ) ||
+        !wintc_registry_get_key_value(
+            get_registry(),
+            WINTC_CFG_REGKEY_STARTPAGE,
+            "PinnedItems",
+            WINTC_REG_SZ,
+            &sz_pinned,
+            &error
+        )
+    )
     {
         wintc_log_error_and_clear(&error);
-        goto cleanup;
+        return NULL;
     }
 
-    JsonNode* root = json_parser_get_root(parser);
+    return sz_pinned;
+}
 
-    if (!root || !JSON_NODE_HOLDS_OBJECT(root))
+static GList* load_start_pins(void)
+{
+    GList* ret       = NULL;
+    gchar* sz_pinned = get_start_pins_value();
+
+    if (!sz_pinned)
     {
-        goto cleanup;
+        return NULL;
     }
 
-    JsonObject* obj = json_node_get_object(root);
+    gchar** paths = g_strsplit(sz_pinned, "\n", -1);
 
-    if (!json_object_has_member(obj, "pinned"))
+    for (gchar** path = paths; *path; path++)
     {
-        goto cleanup;
-    }
-
-    JsonNode* node_pinned = json_object_get_member(obj, "pinned");
-
-    if (!JSON_NODE_HOLDS_ARRAY(node_pinned))
-    {
-        goto cleanup;
-    }
-
-    JsonArray* array = json_node_get_array(node_pinned);
-
-    for (guint i = 0; i < json_array_get_length(array); i++)
-    {
-        JsonNode* element = json_array_get_element(array, i);
-
-        if (
-            JSON_NODE_HOLDS_VALUE(element) &&
-            json_node_get_value_type(element) == G_TYPE_STRING
-        )
+        if (**path)
         {
-            ret = g_list_append(ret, json_node_dup_string(element));
+            ret = g_list_append(ret, g_strdup(*path));
         }
     }
 
-cleanup:
-    g_object_unref(parser);
-    g_free(path);
+    g_strfreev(paths);
+    g_free(sz_pinned);
 
     return ret;
 }
 
-static gint64 get_start_pins_mtime(void)
+static guint get_start_pins_hash(void)
 {
-    GStatBuf st;
-    gchar*   path =
-        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
-    gint64   ret  = 0;
+    gchar* sz_pinned = get_start_pins_value();
+    guint  ret       = sz_pinned ? g_str_hash(sz_pinned) : 0;
 
-    if (g_stat(path, &st) == 0)
-    {
-        ret = ((gint64) st.st_mtim.tv_sec * G_USEC_PER_SEC) +
-              (st.st_mtim.tv_nsec / 1000);
-    }
-
-    g_free(path);
+    g_free(sz_pinned);
 
     return ret;
 }

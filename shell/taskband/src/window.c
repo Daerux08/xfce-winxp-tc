@@ -1,12 +1,13 @@
 #include <gdk/gdk.h>
-#include <json-glib/json-glib.h>
 #include <math.h>
 #include <glib.h>
 #include <gtk/gtk.h>
 #include <wintc/comgtk.h>
 #include <wintc/exec.h>
+#include <wintc/registry.h>
 #include <wintc/shelldpa.h>
 #include <wintc/shellext.h>
+#include <wintc/syscfg.h>
 
 #include "application.h"
 #include "intapi.h"
@@ -152,14 +153,13 @@ static gboolean on_grip_draw(
     cairo_t*   cr,
     gpointer   user_data
 );
+static WinTCRegistry* get_registry(void);
 static gboolean load_locked_setting(void);
 static void save_locked_setting(
     gboolean locked
 );
 
-#define WINTC_COMPONENT_TASKBAND "taskband"
-#define TASKBAND_SETTINGS_FILE   "taskband.json"
-#define GRIP_WIDTH               7
+#define GRIP_WIDTH 7
 
 static gboolean S_LOCKED = TRUE;
 
@@ -1341,104 +1341,67 @@ static gboolean on_grip_draw(
     return FALSE;
 }
 
-static gboolean load_locked_setting(void)
+static WinTCRegistry* get_registry(void)
 {
-    // { "locked": true } - locked unless the file says otherwise, like XP
-    //
-    gboolean    locked = TRUE;
-    gchar*      path   =
-        wintc_profile_get_path(
-            WINTC_COMPONENT_TASKBAND,
-            TASKBAND_SETTINGS_FILE
-        );
-    JsonParser* parser = json_parser_new();
+    static WinTCRegistry* s_registry = NULL;
 
-    if (
-        g_file_test(path, G_FILE_TEST_EXISTS) &&
-        json_parser_load_from_file(parser, path, NULL)
-    )
+    if (!s_registry)
     {
-        JsonNode* root = json_parser_get_root(parser);
-
-        if (root && JSON_NODE_HOLDS_OBJECT(root))
-        {
-            JsonObject* obj = json_node_get_object(root);
-
-            if (json_object_has_member(obj, "locked"))
-            {
-                JsonNode* node = json_object_get_member(obj, "locked");
-
-                if (
-                    JSON_NODE_HOLDS_VALUE(node) &&
-                    json_node_get_value_type(node) == G_TYPE_BOOLEAN
-                )
-                {
-                    locked = json_node_get_boolean(node);
-                }
-            }
-        }
+        s_registry = wintc_registry_new();
     }
 
-    g_object_unref(parser);
-    g_free(path);
+    return s_registry;
+}
 
-    return locked;
+static gboolean load_locked_setting(void)
+{
+    // Same as XP: TaskbarSizeMove is 1 when unlocked, 0 or missing = locked
+    //
+    GError* error       = NULL;
+    gint    dw_sizemove = 0;
+
+    if (
+        !wintc_registry_create_key(
+            get_registry(),
+            WINTC_CFG_REGKEY_EXPLORER_ADVANCED,
+            &error
+        ) ||
+        !wintc_registry_get_key_value(
+            get_registry(),
+            WINTC_CFG_REGKEY_EXPLORER_ADVANCED,
+            "TaskbarSizeMove",
+            WINTC_REG_DWORD,
+            &dw_sizemove,
+            &error
+        )
+    )
+    {
+        wintc_log_error_and_clear(&error);
+        return TRUE;
+    }
+
+    return dw_sizemove == 0;
 }
 
 static void save_locked_setting(
     gboolean locked
 )
 {
-    GError* error = NULL;
-
-    if (!wintc_profile_ensure_exists(WINTC_COMPONENT_TASKBAND, &error))
-    {
-        wintc_log_error_and_clear(&error);
-        return;
-    }
-
-    // Keep anything else that might be in the file
-    //
-    gchar*      path   =
-        wintc_profile_get_path(
-            WINTC_COMPONENT_TASKBAND,
-            TASKBAND_SETTINGS_FILE
-        );
-    JsonParser* parser = json_parser_new();
-    JsonNode*   root   = NULL;
+    GError* error       = NULL;
+    gint    dw_sizemove = locked ? 0 : 1;
 
     if (
-        g_file_test(path, G_FILE_TEST_EXISTS) &&
-        json_parser_load_from_file(parser, path, NULL) &&
-        json_parser_get_root(parser) &&
-        JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser))
+        !wintc_registry_set_key_value(
+            get_registry(),
+            WINTC_CFG_REGKEY_EXPLORER_ADVANCED,
+            "TaskbarSizeMove",
+            WINTC_REG_DWORD,
+            &dw_sizemove,
+            FALSE,
+            &error
+        )
     )
-    {
-        root = json_node_copy(json_parser_get_root(parser));
-    }
-    else
-    {
-        root = json_node_init_object(json_node_alloc(), json_object_new());
-    }
-
-    json_object_set_boolean_member(
-        json_node_get_object(root),
-        "locked",
-        locked
-    );
-
-    JsonGenerator* generator = json_generator_new();
-
-    json_generator_set_root(generator, root);
-    json_generator_set_pretty(generator, TRUE);
-
-    if (!json_generator_to_file(generator, path, &error))
     {
         wintc_log_error_and_clear(&error);
     }
-
-    g_object_unref(generator);
-    json_node_unref(root);
-    g_object_unref(parser);
-    g_free(path);
 }

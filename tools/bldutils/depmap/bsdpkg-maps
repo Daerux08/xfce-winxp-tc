@@ -19,7 +19,6 @@ gtk3-->bt,rt-->gtk3
 gtk4-->bt,rt-->gtk4
 gvfs-->bt-->NULL
 gvfs-->rt-->gvfs
-json-glib-->bt,rt-->json-glib
 lightdm-->bt,rt-->lightdm
 msgfmt-->bt,rt-->gettext
 networkmanager-->bt,rt-->NULL

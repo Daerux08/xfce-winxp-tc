@@ -6,7 +6,6 @@ bt,rt:garcon-gtk3
 bt,rt:gdk-pixbuf2
 bt,rt:glib2
 bt,rt:gtk3
-bt,rt:json-glib
 bt,rt:networkmanager
 rt:polkit
 bt,rt:upower-glib
@@ -14,8 +13,10 @@ bt,rt:wintc-comctl
 bt,rt:wintc-comgtk
 bt,rt:wintc-exec
 bt,rt:wintc-netshell
+bt,rt:wintc-registry
 bt,rt:wintc-shcommon
 bt,rt:wintc-shelldpa
 bt,rt:wintc-shellext
 bt,rt:wintc-shlang
 bt,rt:wintc-sndapi
+bt,rt:wintc-syscfg
