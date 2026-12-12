@@ -13,4 +13,5 @@ rt:wintc-launch
 bt,rt:wintc-shcommon
 bt,rt:wintc-shelldpa
 bt,rt:wintc-shlang
+rt:wmctrl
 bt,rt:xml2

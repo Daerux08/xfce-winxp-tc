@@ -50,6 +50,7 @@ wintc-sndapi-->bt,rt-->wintc-sndapi
 wintc-syscfg-->bt,rt-->wintc-syscfg
 wintc-winbrand-->bt,rt-->wintc-winbrand
 wintc-wizard97-->bt,rt-->wintc-wizard97
+wmctrl-->rt-->wmctrl
 xcursorgen-->bt,rt-->xorg-xcursorgen
 xdg-mime-->bt,rt-->xdg-utils
 xml2-->bt,rt-->libxml2
