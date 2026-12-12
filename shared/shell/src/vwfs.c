@@ -1,3 +1,4 @@
+#include <gio/gdesktopappinfo.h>
 #include <gio/gio.h>
 #include <glib.h>
 #include <string.h>
@@ -141,6 +142,10 @@ static void wintc_sh_view_fs_update_actions(
     GList*           items
 );
 
+static gchar* get_display_name_for_file(
+    const gchar* path,
+    const gchar* filename
+);
 static void clear_view_item(
     WinTCShextViewItem* item
 );
@@ -1239,7 +1244,9 @@ static void wintc_sh_view_fs_refresh_items(
                 );
         }
 
-        item->display_name = (gchar*) g_steal_pointer(&(iter->data));
+        item->priv         = g_steal_pointer(&(iter->data));
+        item->display_name =
+            get_display_name_for_file(entry_path, item->priv);
         item->icon_name    = is_dir ?
                                  g_strdup("inode-directory") :
                                  (
@@ -1342,10 +1349,36 @@ WinTCIShextView* wintc_sh_view_fs_new(
 //
 // PRIVATE FUNCTIONS
 //
+static gchar* get_display_name_for_file(
+    const gchar* path,
+    const gchar* filename
+)
+{
+    // Launchers show the program's name rather than their file name (like
+    // .lnk files on Windows) - the real file name is kept in the item's priv
+    //
+    if (g_str_has_suffix(filename, ".desktop"))
+    {
+        GDesktopAppInfo* app_info = g_desktop_app_info_new_from_filename(path);
+
+        if (app_info)
+        {
+            gchar* ret = g_strdup(g_app_info_get_name(G_APP_INFO(app_info)));
+
+            g_object_unref(app_info);
+
+            return ret;
+        }
+    }
+
+    return g_strdup(filename);
+}
+
 static void clear_view_item(
     WinTCShextViewItem* item
 )
 {
+    g_free(item->priv);
     g_free(item->display_name);
     g_free(item->icon_name);
     g_free(item);
@@ -1511,7 +1544,7 @@ static gchar* wintc_sh_view_fs_build_path_for_view_item(
     return g_strdup_printf(
         format,
         base,
-        item->display_name
+        item->priv ? (gchar*) item->priv : item->display_name
     );
 }
 
@@ -1833,7 +1866,9 @@ static void on_file_monitor_changed(
 
             item = g_new(WinTCShextViewItem, 1);
 
-            item->display_name = g_file_get_basename(file);
+            item->priv         = g_file_get_basename(file);
+            item->display_name =
+                get_display_name_for_file(file_path, item->priv);
             item->icon_name    = is_dir ?
                                      g_strdup("inode-directory") :
                                      get_file_mime_icon(file);

@@ -2,7 +2,9 @@
 #include <garcon-gtk/garcon-gtk.h>
 #include <glib.h>
 #include <glib/gi18n.h>
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
+#include <json-glib/json-glib.h>
 #include <pwd.h>
 #include <sys/types.h>
 #include <wintc/comctl.h>
@@ -25,6 +27,13 @@
 #define DEFAULT_ITEM_COUNT 2
 #define MAX_MFU_ITEM_COUNT 6
 #define TOTAL_PROGRAMS_ITEM_COUNT (DEFAULT_ITEM_COUNT + MAX_MFU_ITEM_COUNT)
+
+// Pinned items - written by things like the search popup's "Pin to Start
+// menu", shown under Internet and E-mail
+//
+#define WINTC_COMPONENT_TASKBAND "taskband"
+#define START_PINS_FILENAME      "start-pinned.json"
+#define MAX_PINNED_ITEM_COUNT    16
 
 #define PLACE_ICON_SIZE   24
 #define PROGRAM_ICON_SIZE 32
@@ -62,6 +71,8 @@ static GtkWidget* create_personal_menu_item_from_desktop_entry(
 static void refresh_personal_menu(
     WinTCToolbarStart* toolbar_start
 );
+static GList* load_start_pins(void);
+static gint64 get_start_pins_mtime(void);
 static void refresh_userpic(
     WinTCToolbarStart* toolbar_start
 );
@@ -480,6 +491,13 @@ void open_personal_menu(
     // actually been 'activated' yet
     //
     toolbar_start->sync_menu_should_close = FALSE;
+
+    // Rebuild if the pinned items have changed since we last built the menu
+    //
+    if (get_start_pins_mtime() != toolbar_start->personal.pins_mtime)
+    {
+        toolbar_start->personal.sync_menu_refresh = TRUE;
+    }
 
     if (toolbar_start->personal.sync_menu_refresh)
     {
@@ -939,9 +957,38 @@ static void refresh_personal_menu(
         toolbar_start->personal.tuples_programs->len
     );
 
+    // Load pinned items, so we know how many tuples are needed
+    //
+    GList* pins     = NULL;
+    GList* pin_list = load_start_pins();
+    guint  n_pinned = 0;
+
+    toolbar_start->personal.pins_mtime = get_start_pins_mtime();
+
+    for (GList* iter = pin_list; iter; iter = iter->next)
+    {
+        if (n_pinned >= MAX_PINNED_ITEM_COUNT)
+        {
+            break;
+        }
+
+        GDesktopAppInfo* pin_entry =
+            g_desktop_app_info_new_from_filename((gchar*) iter->data);
+
+        if (!pin_entry)
+        {
+            continue;
+        }
+
+        pins = g_list_append(pins, pin_entry);
+        n_pinned++;
+    }
+
+    g_list_free_full(pin_list, (GDestroyNotify) g_free);
+
     g_array_set_size(
         toolbar_start->personal.tuples_programs,
-        TOTAL_PROGRAMS_ITEM_COUNT
+        TOTAL_PROGRAMS_ITEM_COUNT + n_pinned
     );
 
     // Add default items
@@ -995,6 +1042,33 @@ static void refresh_personal_menu(
     g_clear_object(&entry_internet);
     g_clear_object(&entry_email);
 
+    // Pinned items come straight after the defaults
+    //
+    guint pin_index = 0;
+
+    for (GList* iter = pins; iter; iter = iter->next, pin_index++)
+    {
+        tuple =
+            &g_array_index(
+                toolbar_start->personal.tuples_programs,
+                StartSignalTuple,
+                DEFAULT_ITEM_COUNT + pin_index
+            );
+        tuple->toolbar_start = toolbar_start;
+
+        gtk_menu_shell_append(
+            GTK_MENU_SHELL(toolbar_start->personal.menubar_programs),
+            create_personal_menu_item_from_desktop_entry(
+                G_DESKTOP_APP_INFO(iter->data),
+                tuple,
+                g_app_info_get_description(G_APP_INFO(iter->data)),
+                NULL
+            )
+        );
+    }
+
+    g_list_free_full(pins, g_object_unref);
+
     // Add separator between defaults & MFU
     //
     gtk_menu_shell_append(
@@ -1021,7 +1095,7 @@ static void refresh_personal_menu(
             &g_array_index(
                 toolbar_start->personal.tuples_programs,
                 StartSignalTuple,
-                DEFAULT_ITEM_COUNT + i
+                DEFAULT_ITEM_COUNT + n_pinned + i
             );
 
         tuple->is_action     = FALSE;
@@ -1469,4 +1543,86 @@ static void on_menu_item_show_all_connections_activate(
     {
         wintc_nice_error_and_clear(&error, NULL);
     }
+}
+
+static GList* load_start_pins(void)
+{
+    // Expect { "pinned": [ "/path/to/app.desktop", ... ] }
+    //
+    GError*     error  = NULL;
+    GList*      ret    = NULL;
+    gchar*      path   =
+        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
+    JsonParser* parser = json_parser_new();
+
+    if (!g_file_test(path, G_FILE_TEST_EXISTS))
+    {
+        goto cleanup;
+    }
+
+    if (!json_parser_load_from_file(parser, path, &error))
+    {
+        wintc_log_error_and_clear(&error);
+        goto cleanup;
+    }
+
+    JsonNode* root = json_parser_get_root(parser);
+
+    if (!root || !JSON_NODE_HOLDS_OBJECT(root))
+    {
+        goto cleanup;
+    }
+
+    JsonObject* obj = json_node_get_object(root);
+
+    if (!json_object_has_member(obj, "pinned"))
+    {
+        goto cleanup;
+    }
+
+    JsonNode* node_pinned = json_object_get_member(obj, "pinned");
+
+    if (!JSON_NODE_HOLDS_ARRAY(node_pinned))
+    {
+        goto cleanup;
+    }
+
+    JsonArray* array = json_node_get_array(node_pinned);
+
+    for (guint i = 0; i < json_array_get_length(array); i++)
+    {
+        JsonNode* element = json_array_get_element(array, i);
+
+        if (
+            JSON_NODE_HOLDS_VALUE(element) &&
+            json_node_get_value_type(element) == G_TYPE_STRING
+        )
+        {
+            ret = g_list_append(ret, json_node_dup_string(element));
+        }
+    }
+
+cleanup:
+    g_object_unref(parser);
+    g_free(path);
+
+    return ret;
+}
+
+static gint64 get_start_pins_mtime(void)
+{
+    GStatBuf st;
+    gchar*   path =
+        wintc_profile_get_path(WINTC_COMPONENT_TASKBAND, START_PINS_FILENAME);
+    gint64   ret  = 0;
+
+    if (g_stat(path, &st) == 0)
+    {
+        ret = ((gint64) st.st_mtim.tv_sec * G_USEC_PER_SEC) +
+              (st.st_mtim.tv_nsec / 1000);
+    }
+
+    g_free(path);
+
+    return ret;
 }

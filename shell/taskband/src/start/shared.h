@@ -31,6 +31,7 @@ typedef struct _PersonalStartMenuData
     // UI state
     //
     gboolean sync_menu_refresh;
+    gint64   pins_mtime; // Last seen change time of the pinned items file
 
     // Custom style contexts
     //

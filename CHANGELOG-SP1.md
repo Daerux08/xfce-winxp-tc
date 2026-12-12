@@ -4,6 +4,19 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Start menu pinned items; folders show program names for launchers
+
+- The Start menu shows pinned programs under Internet and E-mail (up to 16).
+  They are read from `~/.config/wintc/taskband/start-pinned.json`
+  (`{ "pinned": [ "/path/to/app.desktop", ... ] }`), and the menu rebuilds
+  itself the next time it opens after that file changes. Programs that no
+  longer exist are skipped. (The search popup's "Pin to Start menu" writes
+  this file.)
+- Desktop and Explorer folders show launchers (`.desktop` files) by their
+  program name, e.g. "Mousepad" rather than `org.xfce.mousepad.desktop`, like
+  Windows hides `.lnk`. Opening, deleting and the other actions still use the
+  real file name.
+
 ## Taskband: add shortcuts to Quick Launch by drag and drop, remember their order
 
 - Drop programs, files or folders onto the Quick Launch area (right of the
