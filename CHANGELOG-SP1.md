@@ -4,6 +4,16 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Desktop: fix a crash when a monitor is reconnected
+
+- The desktop crashed (leaving a black screen with no icons) when a monitor
+  was switched off and on again or reconnected: the new monitor's icon view
+  is shown before it has a model, and the icon placement code from "Desktop:
+  icons keep a stable order" read its icon list, which doesn't exist yet.
+  The view now skips placement until a model is attached.
+- The icon list is also cleared when the view's model is detached, instead
+  of being left pointing at freed memory.
+
 ## Store taskbar, Quick Launch and Start menu settings in the registry
 
 - The settings added on this branch now live in the WinTC registry like the

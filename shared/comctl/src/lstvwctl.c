@@ -1398,7 +1398,7 @@ static void wintc_ctl_list_view_detach_from_model(
     // Erase all rows
     //
     g_clear_list(&(list_view->list_selected), NULL);
-    g_sequence_free(list_view->seq_icons);
+    g_clear_pointer(&(list_view->seq_icons), g_sequence_free);
 
     g_clear_list(
         &(list_view->list_icons),
@@ -2764,6 +2764,14 @@ static void on_list_view_realize(
     // happened to be added in - otherwise the layout depends on which items
     // arrived first (eg. the desktop's special items came out shuffled)
     //
+    // There are no icons until a model is attached (eg. the desktop for a
+    // monitor that was just plugged in is realized before it gets its model)
+    //
+    if (!(list_view->seq_icons))
+    {
+        return;
+    }
+
     GSequenceIter* iter_seq = g_sequence_get_begin_iter(list_view->seq_icons);
 
     for (
