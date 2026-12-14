@@ -20,3 +20,4 @@ bt,rt:wintc-shellext
 bt,rt:wintc-shlang
 bt,rt:wintc-sndapi
 bt,rt:wintc-syscfg
+bt,rt:x11

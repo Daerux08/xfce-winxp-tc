@@ -6,6 +6,7 @@
 #include "../intapi.h"
 #include "clock.h"
 #include "icon.h"
+#include "langbar.h"
 #include "network.h"
 #include "notifarea.h"
 #include "power.h"
@@ -119,6 +120,22 @@ static void wintc_notification_area_init(
         WINTC_TYPE_NOTIFICATION_NETWORK,
         WINTC_ISHEXT_UI_HOST(self)
     );
+
+    // Keyboard language indicator, at the start of the tray before the
+    // programs' icons
+    //
+    GtkWidget* lang_bar = wintc_lang_bar_new();
+
+    if (lang_bar)
+    {
+        gtk_box_pack_start(
+            GTK_BOX(self->box_container),
+            lang_bar,
+            FALSE,
+            FALSE,
+            0
+        );
+    }
 
     self->pack_end = FALSE;
     wintc_shext_ui_controller_new_from_type(

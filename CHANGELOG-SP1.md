@@ -4,6 +4,18 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: keyboard language indicator in the notification area
+
+- New indicator at the left of the notification area showing the active
+  keyboard layout (EN, BG, ...), like XP's minimized Language bar. Hovering
+  shows the layout's full name.
+- Clicking it (left or right) opens a menu of the configured layouts with the
+  active one ticked; picking one switches to it.
+- It follows layout changes made any other way (e.g. the Win+Space shortcut),
+  and reloads when layouts are added or removed in the keyboard settings. It
+  hides itself while only one layout is configured.
+- New dependency: libX11 (taskband deps and every distro's dependency map).
+
 ## Desktop: fix a crash when a monitor is reconnected
 
 - The desktop crashed (leaving a black screen with no icons) when a monitor

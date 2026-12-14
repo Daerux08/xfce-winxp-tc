@@ -67,6 +67,8 @@ wintc-syscfg-->bt,rt-->libwintc-syscfg
 wintc-winbrand-->bt,rt-->libwintc-winbrand
 wintc-wizard97-->bt,rt-->libwintc-wizard97
 wmctrl-->rt-->wmctrl
+x11-->bt-->libx11-dev
+x11-->rt-->libx11
 xcursorgen-->bt,rt-->xcursorgen
 xdg-mime-->bt,rt-->xdg-utils
 xml2-->bt-->libxml2-dev

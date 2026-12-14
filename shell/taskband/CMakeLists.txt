@@ -33,6 +33,7 @@ wintc_resolve_library(gdk-pixbuf-2.0    GDK_PIXBUF     PRIVATE)
 wintc_resolve_library(glib-2.0          GLIB           PRIVATE)
 wintc_resolve_library(gtk+-3.0          GTK3           PRIVATE)
 wintc_resolve_library(upower-glib       UPOWER_GLIB    PRIVATE)
+wintc_resolve_library(x11               X11            PRIVATE)
 wintc_resolve_library(wintc-comctl      WINTC_COMCTL   PRIVATE)
 wintc_resolve_library(wintc-comgtk      WINTC_COMGTK   PRIVATE)
 wintc_resolve_library(wintc-exec        WINTC_EXEC     PRIVATE)
@@ -98,6 +99,8 @@ add_executable(
     src/systray/clock.h
     src/systray/icon.c
     src/systray/icon.h
+    src/systray/langbar.c
+    src/systray/langbar.h
     src/systray/network.c
     src/systray/network.h
     src/systray/notifarea.c
@@ -136,6 +139,7 @@ target_include_directories(
     PRIVATE ${GLIB_INCLUDE_DIRS}
     PRIVATE ${GTK3_INCLUDE_DIRS}
     PRIVATE ${UPOWER_GLIB_INCLUDE_DIRS}
+    PRIVATE ${X11_INCLUDE_DIRS}
     PRIVATE ${WINTC_COMCTL_INCLUDE_DIRS}
     PRIVATE ${WINTC_COMGTK_INCLUDE_DIRS}
     PRIVATE ${WINTC_EXEC_INCLUDE_DIRS}
@@ -160,6 +164,7 @@ target_link_directories(
     PRIVATE ${GLIB_LIBRARY_DIRS}
     PRIVATE ${GTK3_LIBRARY_DIRS}
     PRIVATE ${UPOWER_GLIB_LIBRARY_DIRS}
+    PRIVATE ${X11_LIBRARY_DIRS}
     PRIVATE ${WINTC_COMCTL_LIBRARY_DIRS}
     PRIVATE ${WINTC_COMGTK_LIBRARY_DIRS}
     PRIVATE ${WINTC_EXEC_LIBRARY_DIRS}
@@ -185,6 +190,7 @@ target_link_libraries(
     PRIVATE ${GLIB_LIBRARIES}
     PRIVATE ${GTK3_LIBRARIES}
     PRIVATE ${UPOWER_GLIB_LIBRARIES}
+    PRIVATE ${X11_LIBRARIES}
     PRIVATE ${WINTC_COMCTL_LIBRARIES}
     PRIVATE ${WINTC_COMGTK_LIBRARIES}
     PRIVATE ${WINTC_EXEC_LIBRARIES}
