@@ -4,6 +4,18 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: tray icons without Activate show their menu on a left click
+
+- Left-clicking the tray icon of a program that doesn't implement the
+  StatusNotifierItem Activate method (Discord and other Electron apps, Steam)
+  showed "GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: No such method
+  'Activate'". It now opens the program's menu instead, like other desktops.
+- Icons that say they are only a menu (ItemIsMenu) open the menu on a left
+  click straight away.
+- Right-clicking an icon that has no menu no longer passes a NULL menu to GTK.
+- Activate is given screen coordinates, as the spec asks, instead of
+  coordinates inside the icon.
+
 ## Taskband: keyboard language indicator in the notification area
 
 - New indicator at the left of the notification area showing the active

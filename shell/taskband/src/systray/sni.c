@@ -24,6 +24,15 @@ typedef struct _WinTCSniIcon
     GtkWidget*  widget;
 } WinTCSniIcon;
 
+// Kept alive for an Activate call, so the menu can be shown if the program
+// doesn't implement Activate, even if the icon goes away meanwhile
+//
+typedef struct _SniActivateCall
+{
+    GtkWidget* widget;
+    GtkWidget* menu;
+} SniActivateCall;
+
 //
 // FORWARD DECLARATIONS
 //
@@ -481,18 +490,52 @@ static gboolean on_icon_button_release_event(
 
     if (event->button == GDK_BUTTON_PRIMARY)
     {
+        // Items that say they're only a menu (ItemIsMenu) get the menu on a
+        // left click rather than Activate, per the StatusNotifierItem spec
+        //
+        gboolean  item_is_menu = FALSE;
+        GVariant* v_is_menu    =
+            g_dbus_proxy_get_cached_property(sni_icon->proxy, "ItemIsMenu");
+
+        if (v_is_menu)
+        {
+            if (g_variant_is_of_type(v_is_menu, G_VARIANT_TYPE_BOOLEAN))
+            {
+                item_is_menu = g_variant_get_boolean(v_is_menu);
+            }
+
+            g_variant_unref(v_is_menu);
+        }
+
+        if (item_is_menu && sni_icon->menu)
+        {
+            gtk_menu_popup_at_pointer(
+                GTK_MENU(sni_icon->menu),
+                (GdkEvent*) event
+            );
+
+            return FALSE;
+        }
+
+        // Activate takes screen coordinates
+        //
+        SniActivateCall* call = g_new0(SniActivateCall, 1);
+
+        call->widget = g_object_ref(sni_icon->widget);
+        call->menu   = sni_icon->menu ? g_object_ref(sni_icon->menu) : NULL;
+
         g_dbus_proxy_call(
             sni_icon->proxy,
             "Activate",
-            g_variant_new("(ii)", event->x, event->y),
+            g_variant_new("(ii)", (gint) event->x_root, (gint) event->y_root),
             G_DBUS_CALL_FLAGS_NONE,
             -1,
             NULL,
             (GAsyncReadyCallback) on_proxy_call_activate_done,
-            NULL
+            call
         );
     }
-    else if (event->button == GDK_BUTTON_SECONDARY)
+    else if (event->button == GDK_BUTTON_SECONDARY && sni_icon->menu)
     {
         gtk_menu_popup_at_pointer(
             GTK_MENU(sni_icon->menu),
@@ -573,24 +616,61 @@ static void on_name_lost(
 static void on_proxy_call_activate_done(
     GObject*      source_object,
     GAsyncResult* res,
-    WINTC_UNUSED(gpointer user_data)
+    gpointer      user_data
 )
 {
-    GDBusProxy* proxy = G_DBUS_PROXY(source_object);
+    GDBusProxy*      proxy = G_DBUS_PROXY(source_object);
+    SniActivateCall* call  = (SniActivateCall*) user_data;
 
     GError*   error = NULL;
     GVariant* result = g_dbus_proxy_call_finish(proxy, res, &error);
 
     if (error)
     {
-        wintc_display_error_and_clear(&error, NULL);
-        return;
+        // Lots of programs (eg. Electron apps, Steam) only provide a menu
+        // and don't implement Activate - show the menu like other hosts do
+        // instead of an error
+        //
+        if (
+            g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) &&
+            call->menu
+        )
+        {
+            g_clear_error(&error);
+
+            if (gtk_widget_get_realized(call->widget))
+            {
+                gtk_menu_popup_at_widget(
+                    GTK_MENU(call->menu),
+                    call->widget,
+                    GDK_GRAVITY_NORTH_WEST,
+                    GDK_GRAVITY_SOUTH_WEST,
+                    NULL
+                );
+            }
+        }
+        else if (
+            g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD)
+        )
+        {
+            // Nothing to do on a left click for this item
+            //
+            g_clear_error(&error);
+        }
+        else
+        {
+            wintc_display_error_and_clear(&error, NULL);
+        }
     }
 
     if (result)
     {
         g_variant_unref(result);
     }
+
+    g_object_unref(call->widget);
+    g_clear_object(&(call->menu));
+    g_free(call);
 }
 
 static void on_proxy_call_property_get_icon_name_done(
