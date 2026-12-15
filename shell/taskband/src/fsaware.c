@@ -254,11 +254,49 @@ static gboolean fsaware_update(
 
     gdk_x11_display_error_trap_pop_ignored(display);
 
+    // If one of our own windows is active (eg. the Start menu opened with the
+    // Windows key over a full screen game), we need to be on top too
+    //
+    gboolean own_active = FALSE;
+
+    ret_data = NULL;
+
+    gdk_x11_display_error_trap_push(display);
+
+    if (
+        XGetWindowProperty(
+            data->xdisplay,
+            data->xroot,
+            data->atom_active_window,
+            0, 1,
+            False,
+            XA_WINDOW,
+            &ret_type, &ret_fmt, &ret_count, &ret_after,
+            &ret_data
+        ) == Success &&
+        ret_data && ret_type == XA_WINDOW && ret_count == 1
+    )
+    {
+        Window active = *((Window*) ret_data);
+
+        own_active =
+            active != None &&
+            gdk_x11_window_lookup_for_display(display, active) != NULL;
+    }
+
+    if (ret_data)
+    {
+        XFree(ret_data);
+    }
+
+    gdk_x11_display_error_trap_pop_ignored(display);
+
     watch_window(data, topmost);
 
     // Stay on top unless that window should cover us
     //
-    gint keep_above = relation == FSAWARE_REL_COVERS ? 0 : 1;
+    gint keep_above =
+        relation == FSAWARE_REL_COVERS && !own_active ? 0 : 1;
 
     if (keep_above != data->keep_above)
     {

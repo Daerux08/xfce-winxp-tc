@@ -16,6 +16,8 @@ newer entries, by a heading matching the commit title).
 - It goes by the topmost window on the taskbar's monitor, not the active
   window, so focusing a window on another monitor doesn't put the taskbar
   over a full screen window on this one (upstream #209).
+- Pressing the Windows key over a full screen game shows the taskbar along
+  with the Start menu (the same for the taskbar's other popups).
 
 ## Taskband: tray icons without Activate show their menu on a left click
 
