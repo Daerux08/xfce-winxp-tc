@@ -13,6 +13,9 @@ newer entries, by a heading matching the commit title).
   (borderless windowed games), the taskbar goes underneath it.
 - Alt+Tab (or clicking) away from such a window brings the taskbar back on
   top straight away; switching back to the game puts it underneath again.
+- It goes by the topmost window on the taskbar's monitor, not the active
+  window, so focusing a window on another monitor doesn't put the taskbar
+  over a full screen window on this one (upstream #209).
 
 ## Taskband: tray icons without Activate show their menu on a left click
 

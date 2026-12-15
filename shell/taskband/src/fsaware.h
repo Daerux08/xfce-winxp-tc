@@ -9,9 +9,10 @@
 
 /**
  * Keeps the taskband on top of other windows, like 'Keep the taskbar on top
- * of other windows' in XP, except while the active window is full screen or
- * covers the whole monitor (full screen and borderless windowed games). When
- * such a window loses focus, eg. by Alt+Tab, the taskband comes back on top.
+ * of other windows' in XP, except while the topmost window on its monitor is
+ * full screen or covers the whole monitor (full screen and borderless
+ * windowed games). When another window is raised above it, eg. by Alt+Tab,
+ * the taskband comes back on top. Windows on other monitors don't matter.
  *
  * Does nothing if the display is not X11.
  *

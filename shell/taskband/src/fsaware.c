@@ -8,6 +8,16 @@
 #include "fsaware.h"
 
 //
+// PRIVATE ENUMS
+//
+typedef enum
+{
+    FSAWARE_REL_IGNORE,    // Ours, desktop, dock, hidden or another monitor
+    FSAWARE_REL_ON_MONITOR,
+    FSAWARE_REL_COVERS
+} FsAwareRelation;
+
+//
 // PRIVATE STRUCTURES
 //
 typedef struct _FsAwareData
@@ -18,13 +28,14 @@ typedef struct _FsAwareData
     Window     xroot;
 
     Atom       atom_active_window;
+    Atom       atom_client_list_stacking;
     Atom       atom_wm_state;
     Atom       atom_wm_state_fullscreen;
     Atom       atom_wm_window_type;
     Atom       atom_wm_window_type_desktop;
     Atom       atom_wm_window_type_dock;
 
-    Window     watched;      // Active window we listen to, if not ours
+    Window     watched;      // Topmost window on our monitor, if not ours
     guint      id_update;    // Pending idle update
     gint       keep_above;   // -1 until first set
 } FsAwareData;
@@ -42,7 +53,7 @@ static gboolean fsaware_update(
     gpointer user_data
 );
 
-static gboolean window_covers_monitor(
+static FsAwareRelation window_relation(
     FsAwareData* data,
     Window       xwnd
 );
@@ -138,6 +149,8 @@ static void fsaware_setup(
 
     data->atom_active_window =
         XInternAtom(data->xdisplay, "_NET_ACTIVE_WINDOW", False);
+    data->atom_client_list_stacking =
+        XInternAtom(data->xdisplay, "_NET_CLIENT_LIST_STACKING", False);
     data->atom_wm_state =
         XInternAtom(data->xdisplay, "_NET_WM_STATE", False);
     data->atom_wm_state_fullscreen =
@@ -149,7 +162,8 @@ static void fsaware_setup(
     data->atom_wm_window_type_dock =
         XInternAtom(data->xdisplay, "_NET_WM_WINDOW_TYPE_DOCK", False);
 
-    // Listen for _NET_ACTIVE_WINDOW changes, keeping whatever GDK already
+    // Listen for _NET_ACTIVE_WINDOW and _NET_CLIENT_LIST_STACKING changes,
+    // keeping whatever GDK already
     // selected on the root window
     //
     XWindowAttributes attrs;
@@ -186,15 +200,22 @@ static gboolean fsaware_update(
 
     data->id_update = 0;
 
-    // Retrieve the active window
+    // Find the topmost window on our monitor, the stacking list is bottom to
+    // top
     //
-    GdkDisplay*    display   = gtk_widget_get_display(GTK_WIDGET(data->window));
-    Atom           ret_type  = None;
-    gint           ret_fmt   = 0;
-    gulong         ret_count = 0;
-    gulong         ret_after = 0;
-    guchar*        ret_data  = NULL;
-    Window         active    = None;
+    // This rather than the active window, so that focusing a window on
+    // another monitor doesn't bring us above a full screen window on ours
+    // (#209), while Alt+Tab from a full screen game on our monitor still
+    // does, as the window switched to is raised above the game
+    //
+    GdkDisplay*     display   = gtk_widget_get_display(GTK_WIDGET(data->window));
+    Atom            ret_type  = None;
+    gint            ret_fmt   = 0;
+    gulong          ret_count = 0;
+    gulong          ret_after = 0;
+    guchar*         ret_data  = NULL;
+    Window          topmost   = None;
+    FsAwareRelation relation  = FSAWARE_REL_IGNORE;
 
     gdk_x11_display_error_trap_push(display);
 
@@ -202,17 +223,28 @@ static gboolean fsaware_update(
         XGetWindowProperty(
             data->xdisplay,
             data->xroot,
-            data->atom_active_window,
-            0, 1,
+            data->atom_client_list_stacking,
+            0, G_MAXINT32,
             False,
             XA_WINDOW,
             &ret_type, &ret_fmt, &ret_count, &ret_after,
             &ret_data
         ) == Success &&
-        ret_data && ret_type == XA_WINDOW && ret_count == 1
+        ret_data && ret_type == XA_WINDOW
     )
     {
-        active = *((Window*) ret_data);
+        Window* stacking = (Window*) ret_data;
+
+        for (gulong i = ret_count; i > 0; i--)
+        {
+            relation = window_relation(data, stacking[i - 1]);
+
+            if (relation != FSAWARE_REL_IGNORE)
+            {
+                topmost = stacking[i - 1];
+                break;
+            }
+        }
     }
 
     if (ret_data)
@@ -222,11 +254,11 @@ static gboolean fsaware_update(
 
     gdk_x11_display_error_trap_pop_ignored(display);
 
-    watch_window(data, active);
+    watch_window(data, topmost);
 
-    // Stay on top unless the active window should cover us
+    // Stay on top unless that window should cover us
     //
-    gint keep_above = window_covers_monitor(data, active) ? 0 : 1;
+    gint keep_above = relation == FSAWARE_REL_COVERS ? 0 : 1;
 
     if (keep_above != data->keep_above)
     {
@@ -238,14 +270,14 @@ static gboolean fsaware_update(
     return G_SOURCE_REMOVE;
 }
 
-static gboolean window_covers_monitor(
+static FsAwareRelation window_relation(
     FsAwareData* data,
     Window       xwnd
 )
 {
     if (xwnd == None)
     {
-        return FALSE;
+        return FSAWARE_REL_IGNORE;
     }
 
     GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(data->window));
@@ -254,10 +286,10 @@ static gboolean window_covers_monitor(
     //
     if (gdk_x11_window_lookup_for_display(display, xwnd))
     {
-        return FALSE;
+        return FSAWARE_REL_IGNORE;
     }
 
-    gboolean           covers    = FALSE;
+    FsAwareRelation    relation  = FSAWARE_REL_IGNORE;
     gboolean           fullscreen = FALSE;
     XWindowAttributes  attrs;
     Window             child;
@@ -299,7 +331,7 @@ static gboolean window_covers_monitor(
             {
                 XFree(ret_data);
                 gdk_x11_display_error_trap_pop_ignored(display);
-                return FALSE;
+                return FSAWARE_REL_IGNORE;
             }
         }
     }
@@ -379,25 +411,26 @@ static gboolean window_covers_monitor(
         gint wnd_r = x + attrs.width;
         gint wnd_b = y + attrs.height;
 
-        if (fullscreen)
+        gboolean on_monitor =
+            x < mon_r && wnd_r > mon_x &&
+            y < mon_b && wnd_b > mon_y;
+
+        if (on_monitor)
         {
-            // Full screen on this monitor at all?
-            //
-            covers =
-                x < mon_r && wnd_r > mon_x &&
-                y < mon_b && wnd_b > mon_y;
-        }
-        else
-        {
-            covers =
-                x <= mon_x && y <= mon_y &&
-                wnd_r >= mon_r && wnd_b >= mon_b;
+            relation =
+                fullscreen ||
+                (
+                    x <= mon_x && y <= mon_y &&
+                    wnd_r >= mon_r && wnd_b >= mon_b
+                ) ?
+                    FSAWARE_REL_COVERS :
+                    FSAWARE_REL_ON_MONITOR;
         }
     }
 
     gdk_x11_display_error_trap_pop_ignored(display);
 
-    return covers;
+    return relation;
 }
 
 static void watch_window(
@@ -461,7 +494,10 @@ static GdkFilterReturn on_xevent(
             if (
                 (
                     xev->xproperty.window == data->xroot &&
-                    xev->xproperty.atom   == data->atom_active_window
+                    (
+                        xev->xproperty.atom == data->atom_active_window ||
+                        xev->xproperty.atom == data->atom_client_list_stacking
+                    )
                 ) ||
                 (
                     xev->xproperty.window == data->watched &&
