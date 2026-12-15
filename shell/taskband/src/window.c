@@ -10,6 +10,7 @@
 #include <wintc/syscfg.h>
 
 #include "application.h"
+#include "fsaware.h"
 #include "intapi.h"
 #include "window.h"
 #include "qaccess/toolbar.h"
@@ -342,9 +343,10 @@ static void wintc_taskband_window_init(
     //        sure windows cannot overlap however this causes a problem with
     //        full screen windows that SHOULD overlap the taskband
     //
-    //        Disabling keep above until a solution can be found
+    //        Solution: keep above, except while the active window is full
+    //        screen or covers the monitor (see fsaware.c)
     //
-//    gtk_window_set_keep_above(GTK_WINDOW(self), TRUE);
+    wintc_taskband_fsaware_attach(GTK_WINDOW(self));
 
     // FIXME: This is obviously hard coded rubbish!
     //

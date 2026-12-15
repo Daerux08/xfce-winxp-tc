@@ -4,6 +4,16 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: stays on top, except under full screen games
+
+- The taskbar is kept on top of other windows again, like "Keep the taskbar
+  on top of other windows" in XP (upstream had turned this off, #654,
+  because it covered full screen windows).
+- While the active window is full screen, or fills the whole monitor
+  (borderless windowed games), the taskbar goes underneath it.
+- Alt+Tab (or clicking) away from such a window brings the taskbar back on
+  top straight away; switching back to the game puts it underneath again.
+
 ## Taskband: tray icons without Activate show their menu on a left click
 
 - Left-clicking the tray icon of a program that doesn't implement the
