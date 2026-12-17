@@ -97,6 +97,8 @@ add_executable(
     src/start/userpicdlg.h
     src/start/util.c
     src/start/util.h
+    src/systray/calendar.c
+    src/systray/calendar.h
     src/systray/clock.c
     src/systray/clock.h
     src/systray/icon.c

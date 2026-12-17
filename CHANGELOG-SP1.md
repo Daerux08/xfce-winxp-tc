@@ -4,6 +4,15 @@ Changes on the `Service-Pack-1` branch that are not in `master`, newest
 first. Each entry names the commit that made the change (by its ID, or for
 newer entries, by a heading matching the commit title).
 
+## Taskband: calendar when clicking the clock
+
+- Clicking the taskbar clock opens a month calendar in the corner above it,
+  styled like XP's calendar, with today highlighted.
+- The arrows (or the mouse wheel) change the month and year; "Today" at the
+  bottom goes back to the current month.
+- Clicking the clock again, clicking elsewhere or pressing Escape closes it.
+  Right-clicking the clock still opens the taskbar's menu.
+
 ## Taskband: stays on top, except under full screen games
 
 - The taskbar is kept on top of other windows again, like "Keep the taskbar

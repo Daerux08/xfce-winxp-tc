@@ -4,6 +4,7 @@
 #include <wintc/shellext.h>
 
 #include "../intapi.h"
+#include "calendar.h"
 #include "clock.h"
 #include "icon.h"
 #include "langbar.h"
@@ -87,9 +88,11 @@ static void wintc_notification_area_init(
     wintc_widget_add_style_class(self->box_container, "wintc-systray");
     wintc_widget_add_style_class(self->label_clock,   "clock");
 
+    // Clicking the clock opens the calendar
+    //
     gtk_box_pack_end(
         GTK_BOX(self->box_container),
-        self->label_clock,
+        wintc_calendar_button_new(self->label_clock),
         FALSE,
         FALSE,
         0
